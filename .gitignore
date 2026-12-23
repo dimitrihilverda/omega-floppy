@@ -1,0 +1,5 @@
+.pio/
+web/*.gz
+disk/test.adf
+dist/
+__pycache__/

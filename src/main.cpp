@@ -1,0 +1,592 @@
+// OMEGA-Floppy: an ESP32-S3 SuperMini as a Greaseweazle V4.1 with one Amiga
+// drive. TheA1200 (amiberry) sees it as DF0. Its disk comes from a WebDAV
+// server or an upload, picked on the drive's own web page (web/index.html).
+//   USB stack's task  the Amiga's commands and the flux, in TinyUSB's callbacks:
+//                     TinyUSB's endpoints are not safe to use from another task
+//   net               Wi-Fi and the web page, on the other core than USB (which would
+//                     starve it while the Amiga reads); changes disks under `driveLock`
+//   nas               everything that waits for the NAS, one job at a time, and its
+//                     answers to the browser: the page stays alive during a download
+// Without home Wi-Fi: network "OMEGA-Floppy", password gotek1234, 192.168.4.1.
+#include <Arduino.h>
+#include <DNSServer.h>
+#include <ESPmDNS.h>
+#include <Preferences.h>
+#include <Update.h>
+#include <WebServer.h>
+#include <WiFi.h>
+#include "esp_wifi.h"
+#include "esp_rom_crc.h"
+#include <algorithm>
+#include "USB.h"
+#include "tusb.h"
+#include "esp32-hal-tinyusb.h"
+#include "soc/rtc_cntl_reg.h"
+#include "nas.h"
+#include "gw_drive.h"
+#include "test_disk.h"
+
+#define FW_VERSION "0.11"
+static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
+
+#define FILE_IN_FLASH(sym, id) \
+  extern const uint8_t id[] asm("_binary_" sym "_start"); extern const uint8_t id##End[] asm("_binary_" sym "_end");
+FILE_IN_FLASH("web_index_html_gz", pageGz)
+FILE_IN_FLASH("disk_boot_bin", bootBin)
+
+// WebServer serves one connection at a time and waits up to 5 s for a silent one (browsers open
+// spare connections). Here they wait aside, and whoever has asked something is served.
+class PageServer : public WebServer {
+  static constexpr int N = 8;
+  WiFiClient idle[N]; uint32_t since[N] = {}; bool used[N] = {};
+public:
+  PageServer() : WebServer(80) {}
+  void serve() {
+    if (WiFiClient c = _server.available()) {
+      int k = 0;
+      for (int i = 0; i < N; i++) { if (!used[i]) { k = i; break; } if ((int32_t)(since[i] - since[k]) < 0) k = i; }
+      idle[k] = c; since[k] = millis(); used[k] = true;       // full: the oldest silent one goes
+    }
+    for (int i = 0; i < N; i++) {
+      if (!used[i]) continue;
+      const bool asks = idle[i].available() > 0;
+      if (!asks && idle[i].connected() && millis() - since[i] < 20000) continue;
+      WiFiClient c = idle[i];
+      idle[i] = WiFiClient(); used[i] = false;
+      if (!asks) continue;
+      _currentClient = c; _currentStatus = HC_WAIT_READ; _statusChange = millis();
+      c = WiFiClient();
+      handleClient();
+      return;
+    }
+  }
+};
+static PageServer web;
+static DNSServer dns;
+static Preferences prefs;
+static GwDrive drive;
+static SemaphoreHandle_t driveLock;
+
+// ---- the disk ---------------------------------------------------------------------
+static uint8_t *disk[2];            // PSRAM: one in the drive, one being filled
+static int inDrive = 0;             // disk[1 - inDrive] is free to write
+static uint8_t *arena;              // PSRAM: a NAS folder's list, or a picture on its way
+static const size_t ARENA = 160 * 1024;
+static volatile bool stopUsb = false, wantFlash = false;
+static bool loaded = false;
+static uint32_t loadId = 0;
+static String diskName, nasPath;
+
+struct Locked { Locked() { xSemaphoreTake(driveLock, portMAX_DELAY); } ~Locked() { xSemaphoreGive(driveLock); } };
+
+// ---- USB: all of this runs in TinyUSB's own task ------------------------------------
+static uint16_t cdcDescriptor(uint8_t *dst, uint8_t *itf) {
+  const uint8_t name = tinyusb_add_string_descriptor("Greaseweazle");
+  const uint8_t d[TUD_CDC_DESC_LEN] = {TUD_CDC_DESCRIPTOR(*itf, name, 0x85, 64, 0x03, 0x84, 64)};
+  *itf += 2;
+  memcpy(dst, d, sizeof d);
+  return sizeof d;
+}
+// TinyUSB's ESP32-S3 driver reports a sent packet from its interrupt and then
+// still touches that endpoint. When its task runs on the other core it has the
+// next packet under way by then: packets vanish, or the endpoint stops for good.
+// So the task is pinned to the core of the interrupt (setup's, 1). The core
+// creates it unpinned, hence this linker wrap (platformio.ini).
+extern "C" BaseType_t __real_xTaskCreatePinnedToCore(TaskFunction_t, const char *, const uint32_t, void *const, UBaseType_t, TaskHandle_t *const, const BaseType_t);
+extern "C" BaseType_t __wrap_xTaskCreatePinnedToCore(TaskFunction_t f, const char *const name, const uint32_t stack, void *const arg,
+                                                     UBaseType_t prio, TaskHandle_t *const h, const BaseType_t core) {
+  return __real_xTaskCreatePinnedToCore(f, name, stack, arg, prio, h, name && !strcmp(name, "usbd") ? 1 : core);
+}
+// A real drive gives 207 KB/s of flux. Much more only makes TheA1200 decode more at
+// once (the sound stutters), so the stream is paced; 0 = as fast as USB goes.
+static volatile uint32_t pace = 260;                    // KB/s, /api/pace
+static uint32_t paceFrom, paceSent;
+static volatile bool paused = false;
+static void pump() {                // fill the USB buffer; a sent packet or paceTimer calls again
+  uint8_t b[64];
+  if (stopUsb) return;
+  for (;;) {
+    const uint32_t room = tud_cdc_n_write_available(0);
+    if (!room) break;
+    const uint32_t kb = pace;
+    const bool limited = kb && drive.reading();
+    if (!limited) { paceFrom = micros(); paceSent = 0; }
+    else if (paceSent > 2048 + (uint64_t)(micros() - paceFrom) * kb * 1024 / 1000000) { paused = true; break; }
+    const size_t n = drive.transmit(b, room < sizeof b ? room : sizeof b);
+    if (!n) break;
+    paceSent += n;
+    tud_cdc_n_write(0, b, n);
+  }
+  tud_cdc_n_write_flush(0);
+}
+extern "C" void usbd_defer_func(void (*func)(void *), void *param, bool in_isr);    // runs it in TinyUSB's task
+static void paceTick(void *) { if (paused) usbd_defer_func([](void *) { Locked l; paused = false; pump(); }, nullptr, false); }
+void tud_cdc_rx_cb(uint8_t) {
+  uint8_t b[64];
+  Locked l;
+  while (const uint32_t n = tud_cdc_n_read(0, b, sizeof b)) for (uint32_t i = 0; i < n; i++) drive.receive(b[i], millis());
+  pump();
+}
+void tud_cdc_tx_complete_cb(uint8_t) { Locked l; pump(); }
+static void freshStart() { Locked l; drive.resetComms(); tud_cdc_n_write_clear(0); }
+void tud_cdc_line_state_cb(uint8_t, bool dtr, bool) {
+  static bool was = false;
+  if (dtr && !was) freshStart();    // the port was opened
+  was = dtr;
+}
+void tud_cdc_line_coding_cb(uint8_t, cdc_line_coding_t const *c) {
+  if (c->bit_rate == 1200) wantFlash = true;   // a PC can flash without the BOOT button
+  if (c->bit_rate == 10000) freshStart();      // how Greaseweazle host tools ask for a clean start
+}
+
+// Into the ROM's bootloader: leave the bus, hand the USB pins back, reset.
+static void toBootloader() {
+  stopUsb = true;
+  delay(50);
+  tud_disconnect();
+  delay(100);
+  CLEAR_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG, RTC_CNTL_SW_HW_USB_PHY_SEL | RTC_CNTL_SW_USB_PHY_SEL | RTC_CNTL_USB_PAD_ENABLE);
+  REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+  SET_PERI_REG_MASK(RTC_CNTL_OPTIONS0_REG, RTC_CNTL_SW_SYS_RST);
+  for (;;) {}
+}
+
+static uint8_t *freeDisk() { return disk[1 - inDrive]; }
+// The free buffer holds a whole disk: into the drive with it.
+static void insertFree(const String &name, const String &nas) {
+  { Locked l; drive.insert(freeDisk(), millis()); }   // from here the old one is free
+  inDrive = 1 - inDrive;
+  loaded = true; loadId++; diskName = name; nasPath = nas;
+  prefs.putString("last", nas);
+}
+static void ejectDisk() {
+  { Locked l; drive.eject(); }
+  loaded = false; loadId++; diskName = nasPath = "";
+  prefs.putString("last", "");
+}
+
+// ---- settings ---------------------------------------------------------------------
+static String ssid, wifiPass, nasHost, nasUser, nasPass, nasDir;
+static int8_t txPower;              // quarter dBm, /api/txpower: these boards may do better below full power
+static bool nasOn, nasHttps;
+static uint16_t nasPort;
+static void readSettings() {
+  prefs.begin("floppy");
+  auto s = [](const char *k, const char *d = "") { return prefs.isKey(k) ? prefs.getString(k, d) : String(d); };
+  ssid = s("ssid"); wifiPass = s("wpass");
+  nasHost = s("dhost"); nasUser = s("duser"); nasPass = s("dpass"); nasDir = s("dpath", "/");
+  nasOn = prefs.getBool("don", false); nasHttps = prefs.getBool("dhttps", false); nasPort = prefs.getUShort("dport", 80);
+  pace = prefs.getUShort("pace", 260); txPower = prefs.getChar("txp", 78);
+}
+
+// ---- replies ------------------------------------------------------------------------
+static String quoted(const char *s) {
+  String o = "\"";
+  for (; *s; s++) {
+    const uint8_t c = *s;
+    if (c == '"' || c == '\\') { o += '\\'; o += (char)c; }
+    else if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+    else o += (char)c;
+  }
+  return o += '"';
+}
+static String quoted(const String &s) { return quoted(s.c_str()); }
+static const char *yes(bool b) { return b ? "true" : "false"; }
+static void json(const String &s, int code = 200) { web.sendHeader("Cache-Control", "no-store"); web.send(code, "application/json", s); }
+static void refuse(int code, const char *err, const char *id = "error") {
+  json("{\"error\":" + quoted(err) + ",\"code\":\"" + id + "\"}", code);
+}
+// The page goes out on a task of their own: a phone that walks away holds up nobody.
+struct Blob { WiFiClient client; const uint8_t *p; size_t n; };
+static QueueHandle_t blobs;
+static void sendAll(WiFiClient &c, const uint8_t *p, size_t n) {
+  while (n) { const size_t k = c.write(p, n > 4096 ? 4096 : n); if (!k) break; p += k; n -= k; }
+}
+static void blobTask(void *) {
+  for (Blob *b;;) if (xQueueReceive(blobs, &b, portMAX_DELAY)) { sendAll(b->client, b->p, b->n); b->client.stop(); delete b; }
+}
+static void blob(const char *type, const uint8_t *p, size_t n) {    // p stays: flash
+  web.setContentLength(n);
+  web.send(200, type, "");
+  Blob *b = new Blob{web.client(), p, n};
+  if (!xQueueSend(blobs, &b, 0)) delete b;
+}
+// The browser keeps the page and only asks whether it is still the same one.
+static void page() {
+  static const String tag = "\"" + String(esp_rom_crc32_le(0, pageGz, pageGzEnd - pageGz), HEX) + "\"";
+  web.sendHeader("Cache-Control", "no-cache");
+  web.sendHeader("ETag", tag);
+  if (web.header("If-None-Match") == tag) return web.send(304, "text/html", "");
+  web.sendHeader("Content-Encoding", "gzip");
+  blob("text/html; charset=utf-8", pageGz, pageGzEnd - pageGz);
+}
+static bool joined() { return WiFi.status() == WL_CONNECTED; }
+static String address() { return joined() ? WiFi.localIP().toString() : WiFi.softAPIP().toString(); }
+
+static uint32_t slowest[5];         // ms, the longest each part of netTask has held up the page: Wi-Fi, page, scan, disk, pause
+static int loads;                   // NAS disks asked for and not in the drive yet: they own the free buffer
+static String statusJson() {
+  return String("{\"fw\":\"" FW_VERSION "\",\"loaded\":") + yes(loaded) + ",\"name\":" + quoted(diskName) +
+    ",\"load_id\":" + loadId + ",\"amiga\":" + yes(tud_mounted()) +
+    ",\"ssid\":" + quoted(ssid) + ",\"ip\":\"" + address() +
+    "\",\"rssi\":" + (joined() ? WiFi.RSSI() : 0) + ",\"heap\":" + ESP.getFreeHeap() + ",\"psram\":" + ESP.getFreePsram() +
+    ",\"pace\":" + pace + ",\"txpower\":" + txPower + ",\"held\":[" + slowest[0] + "," + slowest[1] + "," + slowest[2] + "," + slowest[3] + "," + slowest[4] + "],\"uptime\":" + millis() / 1000 + ",\"loading\":" + loads + ",\"gw\":{\"cmds\":" + drive.stats.cmds + ",\"reads\":" + drive.stats.reads + ",\"bad\":" + drive.stats.badCmds +
+    ",\"resyncs\":" + drive.stats.resyncs + ",\"last\":" + drive.lastCmd + "}}";
+}
+
+// ---- a disk from the browser ----------------------------------------------------------
+static size_t upLen; static bool upBad, upBusy; static String upName;
+static void uploadPart() {
+  HTTPUpload &u = web.upload();
+  if (u.status == UPLOAD_FILE_START) { upLen = 0; upBusy = loads > 0; upBad = upBusy; upName = u.filename; }
+  else if (u.status == UPLOAD_FILE_WRITE) {
+    if (upLen + u.currentSize > GwDrive::ADF_SIZE) upBad = true;
+    if (!upBad) { memcpy(freeDisk() + upLen, u.buf, u.currentSize); upLen += u.currentSize; }
+  } else if (u.status == UPLOAD_FILE_ABORTED) upBad = true;
+}
+static void uploadDone() {
+  const bool ok = !upBad && upLen == GwDrive::ADF_SIZE;
+  upLen = 0;
+  if (upBusy) return refuse(409, "a disk from the NAS is on its way", "busy");
+  if (!ok) return refuse(400, "not an ADF of 880 KB", "not_adf");
+  insertFree(upName, "");
+  json(statusJson());
+}
+
+// ---- the NAS ---------------------------------------------------------------------------
+struct Job {
+  enum Kind { LIST, PICTURE, LOAD, PROBE } kind;
+  String path, host, user, pass, dir;   // copies: the settings may change meanwhile
+  uint16_t port; bool https;
+  bool browser;                     // false: the last disk, after a restart
+  WiFiClient client;                // waits for the answer
+  bool ok = false; String err;
+  Job(Kind k, const String &p, bool b) : kind(k), path(p), host(nasHost), user(nasUser), pass(nasPass), dir(nasDir),
+                                         port(nasPort), https(nasHttps), browser(b) { if (b) client = web.client(); }
+  NasServer server() const { return {host, user, pass, dir, port, https}; }
+};
+static QueueHandle_t jobs;
+static Nas nas;                     // for nasTask only
+static Job *volatile fetched;       // a LOAD that is done, for the net task
+static bool ask(Job::Kind kind, const String &path, bool browser = true) {
+  Job *j = new Job(kind, path, browser);
+  if (kind == Job::LOAD) loads++;
+  // a disk goes before the lists and pictures
+  if (kind == Job::LOAD ? xQueueSendToFront(jobs, &j, 0) : uxQueueSpacesAvailable(jobs) > 4 && xQueueSend(jobs, &j, 0)) return true;
+  if (kind == Job::LOAD) loads--;
+  delete j;
+  if (browser) refuse(503, "too much asked of the NAS at once", "busy");
+  return false;
+}
+// The answers of the nas task: the web server has let go of the connection by then.
+static void sendAll(WiFiClient &c, const String &s) { sendAll(c, (const uint8_t *)s.c_str(), s.length()); }
+static void head(WiFiClient &c, int code, const char *type, const char *cache = "no-store") {
+  sendAll(c, "HTTP/1.1 " + String(code) + (code == 200 ? " OK" : " Error") + "\r\nContent-Type: " + type + "\r\nCache-Control: " + cache +
+    "\r\nConnection: close\r\n\r\n");
+}
+static void refuse(WiFiClient &c, int code, const char *err, const char *id) {
+  head(c, code, "application/json");
+  sendAll(c, "{\"error\":" + quoted(err) + ",\"code\":\"" + id + "\"}");
+}
+static bool nasReady() {
+  if (nasOn && nasHost.length()) return true;
+  refuse(409, "First fill in your NAS under Settings", "nas_off");
+  return false;
+}
+static bool nasPathOk(String &p) {
+  p = web.hasArg("path") ? web.arg("path") : String("/");
+  bool ok = p.startsWith("/") && p.indexOf("/..") < 0 && p.length() < 256;
+  for (unsigned i = 0; ok && i < p.length(); i++) ok = (uint8_t)p[i] >= 0x20;
+  if (!ok) refuse(400, "not a NAS path", "bad_path");
+  return ok;
+}
+// The arena: records (size, dir, name) from the start, their offsets from the end.
+struct List { size_t used = 0, n = 0; bool full = false; uint32_t *at(size_t i) { return (uint32_t *)(arena + ARENA) - 1 - i; } };
+static void listAdd(List &l, const Propfind::Item &e) {
+  if (e.name[0] == '.') return;
+  const size_t need = (5 + e.name.size() + 1 + 3) & ~3u;
+  if (l.used + need + (l.n + 1) * 4 > ARENA) { l.full = true; return; }
+  uint8_t *p = arena + l.used;
+  memcpy(p, &e.size, 4); p[4] = e.dir; strcpy((char *)p + 5, e.name.c_str());
+  *l.at(l.n++) = l.used;
+  l.used += need;
+}
+static void doList(Job &j) {
+  List l;
+  if (!nas.list(j.server(), j.path, [&](const Propfind::Item &e) { listAdd(l, e); })) return refuse(j.client, 502, nas.error.c_str(), "nas");
+  uint32_t *first = l.at(l.n) + 1;
+  std::sort(first, first + l.n, [](uint32_t a, uint32_t b) { return strcasecmp((char *)arena + a + 5, (char *)arena + b + 5) < 0; });
+  head(j.client, 200, "application/json");
+  String o = "{\"path\":" + quoted(j.path);
+  for (int dir = 1; dir >= 0; dir--) {
+    o += dir ? ",\"dirs\":[" : "],\"files\":[";
+    bool any = false;
+    for (size_t i = 0; i < l.n; i++) {
+      const uint8_t *p = arena + first[i];
+      if (p[4] != dir) continue;
+      if (any) o += ',';
+      any = true;
+      if (dir) o += quoted((const char *)p + 5);
+      else { uint32_t size; memcpy(&size, p, 4); o += "{\"name\":" + quoted((const char *)p + 5) + ",\"size\":" + size + "}"; }
+      if (o.length() > 2000) { sendAll(j.client, o); o = ""; }
+    }
+  }
+  sendAll(j.client, o + "],\"truncated\":" + yes(l.full) + "}");
+}
+static const char *pictureType(String low) {
+  low.toLowerCase();
+  return low.endsWith(".png") ? "image/png" : low.endsWith(".jpg") || low.endsWith(".jpeg") ? "image/jpeg" : nullptr;
+}
+static void doPicture(Job &j) {
+  size_t len = 0;
+  if (!nas.get(j.server(), j.path, 0, [&](const uint8_t *d, size_t n) {
+        if (len + n > ARENA) return false;
+        memcpy(arena + len, d, n); len += n;
+        return true; })) return refuse(j.client, 502, nas.error.c_str(), "nas");
+  head(j.client, 200, pictureType(j.path), "max-age=86400");
+  sendAll(j.client, arena, len);
+}
+static void doLoad(Job &j) {
+  size_t len = 0;
+  j.ok = nas.get(j.server(), j.path, GwDrive::ADF_SIZE, [&](const uint8_t *d, size_t n) {
+    if (len + n > GwDrive::ADF_SIZE) return false;
+    memcpy(freeDisk() + len, d, n); len += n;
+    return true; }) && len == GwDrive::ADF_SIZE;
+  j.err = nas.error.length() ? nas.error : String("the transfer broke off");
+}
+static void doProbe(Job &j) {
+  const bool there = nas.list(j.server(), "/", [](const Propfind::Item &) {});
+  head(j.client, 200, "application/json");
+  sendAll(j.client, String("{\"ok\":true,\"connected\":") + yes(there) + ",\"error\":" + quoted(nas.error) + "}");
+}
+static void nasTask(void *) {
+  for (;;) {
+    Job *j;
+    if (!xQueueReceive(jobs, &j, pdMS_TO_TICKS(500))) { nas.idle(); continue; }
+    if (j->kind == Job::LOAD) {     // the net task puts it in the drive and answers
+      doLoad(*j);
+      fetched = j;
+      while (fetched) delay(2);
+      continue;
+    }
+    if (j->client.connected()) {    // a browser that has moved on needs no answer
+      if (j->kind == Job::LIST) doList(*j); else if (j->kind == Job::PICTURE) doPicture(*j); else doProbe(*j);
+    }
+    j->client.stop();
+    delete j;
+  }
+}
+static bool triedLast = false;      // a choice made by hand goes before the disk of last time
+static uint32_t lastNext = 0; static int lastTries = 0;
+static void loadsDone() {
+  Job *j = fetched;
+  if (!j) return;
+  if (j->ok && (j->browser || !triedLast)) insertFree(j->path.substring(j->path.lastIndexOf('/') + 1), j->path);
+  if (j->browser) {
+    if (j->ok) { head(j->client, 200, "application/json"); sendAll(j->client, statusJson()); }
+    else if (j->err == "wrong size") refuse(j->client, 400, "not an ADF of 880 KB", "not_adf");
+    else refuse(j->client, 502, j->err.c_str(), "nas");
+    j->client.stop();
+  } else if (j->ok || ++lastTries == 5) triedLast = true;
+  lastNext = millis() + 3000;
+  delete j;
+  loads--;
+  fetched = nullptr;
+}
+static void nasList() {
+  String path;
+  if (nasReady() && nasPathOk(path)) ask(Job::LIST, path);
+}
+static void nasPicture() {
+  String path;
+  if (!nasReady() || !nasPathOk(path)) return;
+  if (!pictureType(path)) return refuse(400, "not a picture", "bad_path");
+  ask(Job::PICTURE, path);
+}
+static void nasLoad() {
+  String path;
+  if (!nasReady() || !nasPathOk(path)) return;
+  triedLast = true;
+  ask(Job::LOAD, path);
+}
+static void nasSettings() {
+  json(String("{\"enabled\":") + yes(nasOn) + ",\"https\":" + yes(nasHttps) + ",\"host\":" + quoted(nasHost) + ",\"port\":" + nasPort +
+    ",\"user\":" + quoted(nasUser) + ",\"path\":" + quoted(nasDir) + ",\"pass_set\":" + yes(nasPass.length()) + "}");
+}
+static void nasConfig() {
+  String h = web.arg("host"), p = web.arg("path"), u = web.arg("user");
+  int prt = web.arg("port").toInt();
+  bool https = web.arg("https") == "1";
+  h.trim(); p.trim();
+  if (h.startsWith("http://")) { h = h.substring(7); https = false; }
+  if (h.startsWith("https://")) { h = h.substring(8); https = true; }
+  const int slash = h.indexOf('/');
+  if (slash >= 0) { if (p.length() < 2) p = h.substring(slash); h = h.substring(0, slash); }
+  const int colon = h.indexOf(':');
+  if (colon >= 0) { prt = h.substring(colon + 1).toInt(); h = h.substring(0, colon); }
+  if (!p.startsWith("/")) p = "/" + p;
+  if (prt < 1 || prt > 65535) prt = https ? 443 : 80;
+  bool ok = h.length() <= 64 && u.length() <= 64 && u.indexOf(':') < 0 && web.arg("pass").length() <= 64 && p.length() <= 128;
+  for (const String &s : {h, p, u, web.arg("pass")}) for (char c : s) ok = ok && (uint8_t)c >= 0x20;
+  if (!ok) return refuse(400, "host, user and password up to 64 characters, the folder up to 128", "bad_config");
+  // the kept password only goes to the server it was given for
+  if (web.arg("pass").length()) nasPass = web.arg("pass"); else if (h != nasHost) nasPass = "";
+  nasOn = web.arg("on") == "1"; nasHttps = https; nasPort = prt; nasHost = h; nasUser = u; nasDir = p;
+  prefs.putBool("don", nasOn); prefs.putBool("dhttps", nasHttps); prefs.putUShort("dport", nasPort);
+  prefs.putString("dhost", nasHost); prefs.putString("duser", nasUser); prefs.putString("dpass", nasPass); prefs.putString("dpath", nasDir);
+  if (nasOn && nasHost.length()) ask(Job::PROBE, "/");
+  else json("{\"ok\":true,\"connected\":false,\"error\":\"\"}");
+}
+
+// ---- Wi-Fi networks and updates --------------------------------------------------------
+static WiFiClient scanFor; static bool scanning = false; static uint32_t scanAt;
+static void scan() {                // looking around takes seconds: the answer comes from scanDone
+  if (scanning) scanFor.stop();
+  else { WiFi.scanNetworks(true, false, false, 120); scanAt = millis(); }
+  scanning = true; scanFor = web.client();
+}
+static void scanDone() {
+  if (!scanning) return;            // scanComplete() itself gives up too early when we are on a network
+  if (!(WiFi.getStatusBits() & WIFI_SCAN_DONE_BIT) && millis() - scanAt < 12000) return;
+  const int n = WiFi.scanComplete();
+  String o = "{\"networks\":[";
+  for (int i = 0; i < n; i++) o += String(i ? "," : "") + "{\"ssid\":" + quoted(WiFi.SSID(i)) + ",\"rssi\":" + WiFi.RSSI(i) + "}";
+  WiFi.scanDelete();
+  head(scanFor, 200, "application/json"); sendAll(scanFor, o + "]}");
+  scanFor.stop(); scanning = false;
+}
+static uint32_t apSince = 0, lostSince = 0; static bool apOn = false, joinNow = false;
+static void saveWifi() {
+  const String s = web.arg("ssid"), p = web.arg("pass");
+  if (!s.length() || s.length() > 32 || p.length() > 63) return json("{\"ok\":false,\"error\":\"no network chosen\"}", 400);
+  ssid = s; wifiPass = p;
+  prefs.putString("ssid", ssid); prefs.putString("wpass", wifiPass);
+  json("{\"ok\":true}");
+  joinNow = true;
+}
+static void otaPart() {
+  HTTPUpload &u = web.upload();
+  if (u.status == UPLOAD_FILE_START) Update.begin(UPDATE_SIZE_UNKNOWN);
+  else if (u.status == UPLOAD_FILE_WRITE) Update.write(u.buf, u.currentSize);
+  else if (u.status == UPLOAD_FILE_END) Update.end(true);
+  else Update.abort();
+}
+static void restartSoon() { delay(500); ESP.restart(); }
+
+static void routes() {
+  static const char *wanted[] = {"If-None-Match"};
+  web.collectHeaders(wanted, 1);
+  web.on("/", HTTP_GET, page);
+  web.on("/wifi", HTTP_GET, page);
+  web.on("/status", HTTP_GET, [] { json(statusJson()); });
+  web.on("/upload", HTTP_POST, uploadDone, uploadPart);
+  web.on("/eject", HTTP_POST, [] { triedLast = true; ejectDisk(); json(statusJson()); });
+  web.on("/api/testdisk", HTTP_POST, [] {
+    if (loads) return refuse(409, "a disk from the NAS is on its way", "busy");
+    makeTestDisk(freeDisk(), bootBin, bootBinEnd - bootBin); insertFree("Test disk", ""); json(statusJson()); });
+  web.on("/api/nas/config", HTTP_GET, nasSettings);
+  web.on("/api/nas/config", HTTP_POST, nasConfig);
+  web.on("/api/nas/list", HTTP_GET, nasList);
+  web.on("/api/nas/picture", HTTP_GET, nasPicture);
+  web.on("/api/nas/load", HTTP_POST, nasLoad);
+  web.on("/scan", HTTP_GET, scan);
+  web.on("/api/txpower", HTTP_POST, [] {
+    const long q = web.arg("q").toInt();
+    if (q < 8 || q > 80) return refuse(400, "q: 8 to 80 quarter dBm", "bad_power");
+    txPower = q; prefs.putChar("txp", q); json("{\"txpower\":" + String(q) + "}"); });
+  web.on("/api/pace", HTTP_POST, [] {
+    const long k = web.arg("kb").toInt();
+    if (!web.hasArg("kb") || k < 0 || (k && k < 150) || k > 1000) return refuse(400, "kb: 0, or 150 to 1000", "bad_pace");
+    pace = k; prefs.putUShort("pace", k); json("{\"pace\":" + String(k) + "}"); });
+  web.on("/savewifi", HTTP_POST, saveWifi);
+  web.on("/api/system/ota", HTTP_POST, [] {
+    if (Update.hasError() || !Update.isFinished()) return refuse(400, Update.errorString(), "ota");
+    json("{\"ok\":true}"); restartSoon(); }, otaPart);
+  web.on("/api/system/reboot", HTTP_POST, [] { json("{\"ok\":true}"); restartSoon(); });
+  web.on("/flash", HTTP_POST, [] { json("{\"ok\":true}"); delay(500); toBootloader(); });
+  web.onNotFound([] {               // a phone that looks for the internet finds the Wi-Fi page
+    if (apOn && !joined() && web.method() == HTTP_GET) { web.sendHeader("Location", "http://192.168.4.1/wifi"); return web.send(302, "text/plain", ""); }
+    refuse(404, "not found", "not_found"); });
+  web.begin();
+}
+
+// ---- Wi-Fi ----------------------------------------------------------------------------------
+static void startAp() {
+  apOn = true; apSince = millis();
+  WiFi.mode(ssid.length() ? WIFI_AP_STA : WIFI_AP);
+  WiFi.softAP(NAME, AP_PASS);
+  WiFi.setSleep(false);
+  dns.start(53, "*", WiFi.softAPIP());
+}
+static void join() {
+  WiFi.mode(apOn ? WIFI_AP_STA : WIFI_STA);
+  WiFi.setHostname(HOST);
+  WiFi.setSleep(false);              // the page answers at once
+  WiFi.begin(ssid.c_str(), wifiPass.c_str());
+  lostSince = millis();
+}
+static void wifiLoop() {
+  static bool was = false;
+  const uint32_t now = millis();
+  if (joinNow) { joinNow = false; delay(300); WiFi.disconnect(); was = false; join(); }
+  if (apOn) dns.processNextRequest();
+  if (!ssid.length()) return;
+  const bool is = joined();
+  static uint32_t awake = 0;        // the radio's sleep comes back with a new mode or network
+  if (now - awake > 2000) { awake = now; wifi_ps_type_t ps; if (esp_wifi_get_ps(&ps) == ESP_OK && ps != WIFI_PS_NONE) esp_wifi_set_ps(WIFI_PS_NONE);
+    int8_t q; if (esp_wifi_get_max_tx_power(&q) == ESP_OK && abs(q - txPower) > 3) esp_wifi_set_max_tx_power(txPower); }
+  if (is && !was) { MDNS.end(); if (MDNS.begin(HOST)) MDNS.addService("http", "tcp", 80); apSince = now; }
+  if (!is && was) lostSince = now;
+  was = is;
+  if (is && apOn && now - apSince > 60000) { dns.stop(); WiFi.softAPdisconnect(true); WiFi.mode(WIFI_STA); apOn = false; }
+  if (!is && !apOn && now - lostSince > 20000) startAp();
+}
+// After a restart: the disk of last time, from the NAS.
+static void lastDisk() {
+  if (triedLast || loads || !joined() || (int32_t)(millis() - lastNext) < 0) return;
+  const String last = prefs.isKey("last") ? prefs.getString("last") : String();
+  if (!last.length() || !nasOn) triedLast = true; else ask(Job::LOAD, last, false);
+}
+static void netTask(void *) {
+  for (;;) {
+    if (wantFlash) toBootloader();
+    uint32_t t = millis();
+    auto timed = [&](int i) { const uint32_t n = millis(); if (n - t > slowest[i]) slowest[i] = n - t; t = n; };
+    wifiLoop(); timed(0);
+    web.serve(); timed(1);
+    scanDone(); timed(2);
+    loadsDone(); lastDisk(); timed(3);
+    delay(2); timed(4);
+  }
+}
+
+void setup() {
+  driveLock = xSemaphoreCreateMutex();
+  readSettings();
+  for (auto &d : disk) d = (uint8_t *)ps_malloc(GwDrive::ADF_SIZE);
+  arena = (uint8_t *)ps_malloc(ARENA);
+  const bool memory = disk[0] && disk[1] && arena;
+  if (memory && !(prefs.isKey("last") && prefs.getString("last").length())) {
+    makeTestDisk(disk[0], bootBin, bootBinEnd - bootBin);
+    drive.insertAtBoot(disk[0]);
+    loaded = true; diskName = "Test disk";
+  }
+  tinyusb_enable_interface(USB_INTERFACE_CDC, TUD_CDC_DESC_LEN, cdcDescriptor);
+  USB.VID(0x1209); USB.PID(0x4D69);
+  USB.manufacturerName("OMEGA"); USB.productName("Greaseweazle"); USB.serialNumber("GWOMEGA1");
+  USB.begin();
+  const esp_timer_create_args_t tick = {.callback = paceTick, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK, .name = "pace", .skip_unhandled_events = true};
+  esp_timer_handle_t timer;
+  esp_timer_create(&tick, &timer); esp_timer_start_periodic(timer, 1000);
+  WiFi.persistent(false);
+  if (ssid.length()) join(); else startAp();
+  triedLast = !memory;
+  if (memory) routes();
+  else { web.onNotFound([] { web.send(500, "text/plain", "no PSRAM on this board"); }); web.begin(); }
+  jobs = xQueueCreate(24, sizeof(Job *));
+  blobs = xQueueCreate(12, sizeof(Blob *));
+  xTaskCreatePinnedToCore(blobTask, "blob", 4096, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(nasTask, "nas", 12288, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(netTask, "net", 10240, nullptr, 2, nullptr, 0);
+}
+void loop() { vTaskDelete(nullptr); }

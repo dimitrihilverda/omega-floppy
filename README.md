@@ -1,0 +1,128 @@
+# OMEGA-Floppy
+
+A Wi-Fi floppy drive for TheA1200. The board poses as a Greaseweazle V4.1 with one Amiga
+DD drive, so the emulator treats it as a real drive on DF0. You choose the disk on your phone.
+
+- Standard Amiga disks: `.adf`, 880 KB (901,120 bytes)
+- From a WebDAV server (most NAS brands have one) over HTTP or HTTPS, or uploaded from your phone or computer
+- **Read-only** for now: games cannot save to the disk
+- One drive, DF0
+
+[Install from your browser](https://retroshop.hilverda.eu/tools/omega-flasher) ·
+[Downloads](https://github.com/dimitrihilverda/omega-floppy/releases) · [RetroShop](https://retroshop.hilverda.eu/projecten)
+
+See also [OMEGA Modem](https://github.com/dimitrihilverda/omega-modem): internet for TheA1200.
+
+## What you need
+
+- An ESP32-S3 SuperMini and a USB-C **data** cable
+- TheA1200 with a USB stick that holds Retro Games' WHDLoad package (without it the carousel says that it is missing)
+- 2.4 GHz Wi-Fi
+
+## Manual
+
+### 1. Install the firmware
+
+You need an ESP32-S3 SuperMini with 4 MB flash and 2 MB PSRAM. Use the
+[web flasher](https://retroshop.hilverda.eu/tools/omega-flasher), or flash the merged image yourself:
+
+```
+esptool --chip esp32s3 write-flash 0x0 omega-floppy.merged.bin
+```
+
+No serial port? Hold **BOOT** while you plug the board in. This is also the way in when the board
+already runs OMEGA-Floppy. Unplug it and plug it in again after flashing.
+
+### 2. Connect it to your Wi-Fi
+
+1. Power the board from any USB port.
+2. Join the Wi-Fi network **`OMEGA-Floppy`**, password **`gotek1234`**.
+3. Open **http://192.168.4.1/wifi**, pick your home network and enter its password.
+4. On your home network the drive is at **http://omega-floppy.local**. If your phone cannot
+   find that name, use the IP address from your router's client list.
+
+### 3. Choose where disks come from
+
+- **NAS:** open the page, go to **Settings > NAS**, fill in the address, folder, user name and password, and save.
+  One folder per game works best; a `.jpg` or `.png` in that folder (up to 160 KB) is shown when you open it.
+- **Upload:** on the **Disk** tab, pick an `.adf` on your phone or computer.
+
+### 4. Prepare the USB stick
+
+Unzip `omega-floppy-stick.zip` to the root of TheA1200's stick. It adds these items to
+*Media Access > Programs*:
+
+| Item | Machine |
+|---|---|
+| OMEGA-Floppy A500 | Kickstart 1.3, 512 KB chip + 512 KB slow memory. Best for old games |
+| OMEGA-Floppy A1200 | Kickstart 3.1, 2 MB chip memory |
+| OMEGA-Floppy A500 fast, A1200 fast | More memory and faster loading of ordinary tracks. Try the normal item if a game misbehaves |
+| Workbench + OMEGA-Floppy | TheA1200's own Workbench with the drive on DF0 |
+
+The last item needs `thea1200_system.vhd` and `thea1200_work.vhd` on the stick. TheA1200 makes them the first time you start Workbench.
+
+### 5. Play
+
+1. Plug the board into TheA1200. A short USB extension cable is a good idea, see below.
+2. Load a disk on the page.
+3. Start one of the items. The emulator looks for the drive only when an item **starts**, so start it
+   again if you plug the board in later.
+4. When a game asks for the next disk, load it on the page. The Amiga notices the swap about a second after the download.
+
+### Updates
+
+On the page under **Settings > Firmware**, choose `omega-floppy-app.bin` from the latest release, or:
+
+```
+curl -F firmware=@omega-floppy-app.bin http://omega-floppy.local/api/system/ota
+```
+
+Your settings stay. The drive restarts, so do this between games.
+
+## Known issues
+
+- **Music can stutter while a game loads.** The drive now sends its data more slowly to give the emulator
+  room; whether that is enough is still being tested. You can try other speeds while you play,
+  under **Settings > Loading speed**.
+- **A slow or half-empty web page.** Plugged straight into TheA1200, the small antenna sometimes loses a lot of
+  its signal. Reload the page, and try a USB extension cable that keeps the board away from the console, TV and HDMI cable.
+- **On a Windows PC** the drive sometimes stops responding about three seconds after a restart. Plug it in again.
+- Programs that look for a Greaseweazle on a PC, such as DiskFlashback, may claim the drive.
+
+## If it does not work
+
+| What you see | Try this |
+|---|---|
+| The game never starts, no disk activity | Start the item again with the board plugged in. Unplug a real Greaseweazle |
+| Not sure if it is the drive or the game | Press **Load the test disk** on the Disk tab and start an item. The screen turns green from the top; all green means that every track was read correctly, red marks an error |
+| The NAS shows nothing | Check the folder and password under Settings > NAS; saving also tests the connection. The board trusts any HTTPS certificate |
+| Forgot which network it is on | If it cannot find your Wi-Fi, the `OMEGA-Floppy` network comes back |
+
+## Security
+
+The web page has no password: anyone on your home network can change disks. The NAS password is stored
+on the board unencrypted, so use a separate, read-only account for it. Do not open the page to the internet.
+
+## For developers
+
+- `src/gw_drive.h` the emulated drive, without hardware code; `src/main.cpp` USB, Wi-Fi and the web API
+- `src/nas.h`, `src/propfind.h` the WebDAV client; `web/index.html` the page
+- `disk/boot.s` the self-checking test disk
+- `test/propfind_test.cpp` tests the folder reader; `test/host_test.cpp` runs FloppyBridge itself against `gw_drive.h` on a PC; `test/usb_test.py` reads the test disk back from a real board
+- Build: `python -m platformio run` makes `.pio/build/supermini/merged.bin`, to flash at `0x0`. `tools/package.py` makes the release files
+- `GET /status` shows the state and counters; `POST /api/txpower?q=78` sets the Wi-Fi power in quarter dBm
+
+## Credits
+
+- [Greaseweazle](https://github.com/keirf/greaseweazle) by Keir Fraser, whose USB protocol this drive speaks,
+  and [FloppyBridge](https://amiga.robsmithdev.co.uk/) by Rob Smith, which reads it in amiberry
+- [szkrawcz/thea1200-real-floppy](https://github.com/szkrawcz/thea1200-real-floppy): an empty `.adf` with a `.cfg` of the
+  same name becomes a menu item on TheA1200
+
+OMEGA-Floppy is not a Greaseweazle and is not made or supported by its author. It uses the same USB identity only
+because the emulator looks for that. This project is not affiliated with Retro Games Ltd.
+No games, Kickstart ROMs or Amiga software are included.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
