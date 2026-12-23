@@ -25,12 +25,13 @@
 #include "soc/usb_struct.h"
 #include "nas.h"
 #include "list_cache.h"
+#include <soc/usb_serial_jtag_reg.h>
 #include "gw_drive.h"
 #include "save_file.h"
 #include "test_disk.h"
 #include "ble_mouse.h"
 
-#define FW_VERSION "0.19-save3"
+#define FW_VERSION "0.19-save4"
 static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
 
 #define FILE_IN_FLASH(sym, id) \
@@ -191,6 +192,7 @@ static void toBootloader() {
   delay(50);
   tud_disconnect();
   delay(100);
+  SET_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_USB_PAD_ENABLE);
   CLEAR_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG, RTC_CNTL_SW_HW_USB_PHY_SEL | RTC_CNTL_SW_USB_PHY_SEL | RTC_CNTL_USB_PAD_ENABLE);
   REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
   SET_PERI_REG_MASK(RTC_CNTL_OPTIONS0_REG, RTC_CNTL_SW_SYS_RST);
@@ -855,6 +857,7 @@ static void netTask(void *) {
 }
 
 void setup() {
+  CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG, USB_SERIAL_JTAG_USB_PAD_ENABLE);   // the serial port of the loader: off the bus
   driveLock = xSemaphoreCreateMutex();
   { Preferences m; m.begin("mouse", true); mouseIn = m.getBool("on", false); }
   readSettings();
@@ -867,14 +870,6 @@ void setup() {
     drive.insertAtBoot(disk[0]);
     loaded = true; diskName = "Test disk";
   }
-  if (mouseIn) tinyusb_enable_interface(USB_INTERFACE_HID, TUD_HID_DESC_LEN, mouseDescriptor);
-  tinyusb_enable_interface(USB_INTERFACE_CDC, TUD_CDC_DESC_LEN, cdcDescriptor);
-  USB.VID(0x1209); USB.PID(0x4D69);
-  USB.manufacturerName("OMEGA"); USB.productName("Greaseweazle"); USB.serialNumber("GWOMEGA1");
-  USB.begin();
-  const esp_timer_create_args_t tick = {.callback = paceTick, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK, .name = "pace", .skip_unhandled_events = true};
-  esp_timer_handle_t timer;
-  esp_timer_create(&tick, &timer); esp_timer_start_periodic(timer, 1000);
   WiFi.persistent(false);
   WiFi.setSleep(mouseIn);            // Bluetooth next to Wi-Fi needs the radio to take turns
   WiFi.setAutoReconnect(false);      // wifiLoop does it
@@ -897,5 +892,16 @@ void setup() {
   xTaskCreatePinnedToCore(nasTask, "nas", 12288, nullptr, 1, nullptr, 0);
   if (mouseIn) BleMouse::begin(NAME, mouseMoved);
   xTaskCreatePinnedToCore(netTask, "net", 10240, nullptr, 2, nullptr, 0);
+  // Linux numbers serial ports in the order they come, and an OMEGA Modem on the same TheA1200 needs the first number.
+  // It comes at 1.5 s, so we come later.
+  while (millis() < 4000) delay(10);
+  if (mouseIn) tinyusb_enable_interface(USB_INTERFACE_HID, TUD_HID_DESC_LEN, mouseDescriptor);
+  tinyusb_enable_interface(USB_INTERFACE_CDC, TUD_CDC_DESC_LEN, cdcDescriptor);
+  USB.VID(0x1209); USB.PID(0x4D69);
+  USB.manufacturerName("OMEGA"); USB.productName("Greaseweazle"); USB.serialNumber("GWOMEGA1");
+  USB.begin();
+  const esp_timer_create_args_t tick = {.callback = paceTick, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK, .name = "pace", .skip_unhandled_events = true};
+  esp_timer_handle_t timer;
+  esp_timer_create(&tick, &timer); esp_timer_start_periodic(timer, 1000);
 }
 void loop() { vTaskDelete(nullptr); }
