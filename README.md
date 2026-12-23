@@ -94,9 +94,6 @@ Logitech MX Ergo. Wi-Fi and Bluetooth share one antenna, so the web page can be 
 
 ## Known issues
 
-- **Music can stutter while a game loads.** The drive now sends its data more slowly to give the emulator
-  room; whether that is enough is still being tested. You can try other speeds while you play,
-  under **More > Loading speed**.
 - **A slow or half-empty web page.** Plugged straight into TheA1200, the small antenna sometimes loses a lot of
   its signal. Reload the page, and try a USB extension cable that keeps the board away from the console, TV and HDMI cable.
 - **On a Windows PC** the drive sometimes stops responding about three seconds after a restart. Plug it in again.
@@ -106,6 +103,7 @@ Logitech MX Ergo. Wi-Fi and Bluetooth share one antenna, so the web page can be 
 
 | What you see | Try this |
 |---|---|
+| Music stutters while a game loads | Try a lower speed under **More > Loading speed**. |
 | The game never starts, no disk activity | Start the item again with the board plugged in. Unplug a real Greaseweazle |
 | Not sure if it is the drive or the game | Press **Test disk** on the Drives tab and start an item. The screen turns green from the top; all green means that every track was read correctly, red marks an error |
 | The NAS shows nothing | Check the folder and password under More > WebDAV; saving also tests the connection. The board trusts any HTTPS certificate |
