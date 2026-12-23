@@ -26,7 +26,7 @@
 #include "gw_drive.h"
 #include "test_disk.h"
 
-#define FW_VERSION "0.11"
+#define FW_VERSION "0.12"
 static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
 
 #define FILE_IN_FLASH(sym, id) \
@@ -220,6 +220,8 @@ static void page() {
   web.sendHeader("Content-Encoding", "gzip");
   blob("text/html; charset=utf-8", pageGz, pageGzEnd - pageGz);
 }
+static volatile uint8_t wifiError = 0;      // why joining fails: 1 = password, 2 = network not found
+static volatile uint32_t dropAt = 0;
 static bool joined() { return WiFi.status() == WL_CONNECTED; }
 static String address() { return joined() ? WiFi.localIP().toString() : WiFi.softAPIP().toString(); }
 
@@ -229,7 +231,7 @@ static String statusJson() {
   return String("{\"fw\":\"" FW_VERSION "\",\"loaded\":") + yes(loaded) + ",\"name\":" + quoted(diskName) +
     ",\"load_id\":" + loadId + ",\"amiga\":" + yes(tud_mounted()) +
     ",\"ssid\":" + quoted(ssid) + ",\"ip\":\"" + address() +
-    "\",\"rssi\":" + (joined() ? WiFi.RSSI() : 0) + ",\"heap\":" + ESP.getFreeHeap() + ",\"psram\":" + ESP.getFreePsram() +
+    "\",\"rssi\":" + (joined() ? WiFi.RSSI() : 0) + ",\"wifi_error\":\"" + (joined() || !wifiError ? "" : wifiError == 1 ? "password" : "not_found") + "\",\"heap\":" + ESP.getFreeHeap() + ",\"psram\":" + ESP.getFreePsram() +
     ",\"pace\":" + pace + ",\"txpower\":" + txPower + ",\"held\":[" + slowest[0] + "," + slowest[1] + "," + slowest[2] + "," + slowest[3] + "," + slowest[4] + "],\"uptime\":" + millis() / 1000 + ",\"loading\":" + loads + ",\"gw\":{\"cmds\":" + drive.stats.cmds + ",\"reads\":" + drive.stats.reads + ",\"bad\":" + drive.stats.badCmds +
     ",\"resyncs\":" + drive.stats.resyncs + ",\"last\":" + drive.lastCmd + "}}";
 }
@@ -439,16 +441,27 @@ static void nasConfig() {
 }
 
 // ---- Wi-Fi networks and updates --------------------------------------------------------
-static WiFiClient scanFor; static bool scanning = false; static uint32_t scanAt;
+static WiFiClient scanFor; static bool scanning = false, scanRuns = false; static uint32_t scanAt;
+// The radio refuses to look around while it tries to join, so a scan stops that first.
+static void scanStart() {
+  if (!joined()) esp_wifi_disconnect();
+  scanRuns = WiFi.scanNetworks(true, false, false, 120) != WIFI_SCAN_FAILED; scanAt = millis();
+}
+static int scanTries = 0;
 static void scan() {                // looking around takes seconds: the answer comes from scanDone
   if (scanning) scanFor.stop();
-  else { WiFi.scanNetworks(true, false, false, 120); scanAt = millis(); }
+  else { scanTries = 0; scanStart(); }
   scanning = true; scanFor = web.client();
 }
 static void scanDone() {
   if (!scanning) return;            // scanComplete() itself gives up too early when we are on a network
-  if (!(WiFi.getStatusBits() & WIFI_SCAN_DONE_BIT) && millis() - scanAt < 12000) return;
-  const int n = WiFi.scanComplete();
+  if (!scanRuns && scanTries < 10) {
+    if (millis() - scanAt > 300) { scanTries++; scanStart(); }
+    return;
+  }
+  if (scanRuns && !(WiFi.getStatusBits() & WIFI_SCAN_DONE_BIT) && millis() - scanAt < 12000) return;
+  const int n = scanRuns ? WiFi.scanComplete() : -1;
+  if (n < 0) { head(scanFor, 503, "application/json"); sendAll(scanFor, "{\"ok\":false,\"error\":\"the search did not start, try again\"}"); scanFor.stop(); scanning = false; return; }
   String o = "{\"networks\":[";
   for (int i = 0; i < n; i++) o += String(i ? "," : "") + "{\"ssid\":" + quoted(WiFi.SSID(i)) + ",\"rssi\":" + WiFi.RSSI(i) + "}";
   WiFi.scanDelete();
@@ -528,18 +541,20 @@ static void join() {
 static void wifiLoop() {
   static bool was = false;
   const uint32_t now = millis();
-  if (joinNow) { joinNow = false; delay(300); WiFi.disconnect(); was = false; join(); }
+  if (joinNow) { joinNow = false; wifiError = 0; delay(300); WiFi.disconnect(); was = false; join(); }
   if (apOn) dns.processNextRequest();
   if (!ssid.length()) return;
   const bool is = joined();
   static uint32_t awake = 0;        // the radio's sleep comes back with a new mode or network
   if (now - awake > 2000) { awake = now; wifi_ps_type_t ps; if (esp_wifi_get_ps(&ps) == ESP_OK && ps != WIFI_PS_NONE) esp_wifi_set_ps(WIFI_PS_NONE);
     int8_t q; if (esp_wifi_get_max_tx_power(&q) == ESP_OK && abs(q - txPower) > 3) esp_wifi_set_max_tx_power(txPower); }
-  if (is && !was) { MDNS.end(); if (MDNS.begin(HOST)) MDNS.addService("http", "tcp", 80); apSince = now; }
+  if (is && !was) { wifiError = 0; MDNS.end(); if (MDNS.begin(HOST)) MDNS.addService("http", "tcp", 80); apSince = now; }
   if (!is && was) lostSince = now;
   was = is;
   if (is && apOn && now - apSince > 60000) { dns.stop(); WiFi.softAPdisconnect(true); WiFi.mode(WIFI_STA); apOn = false; }
   if (!is && !apOn && now - lostSince > 20000) startAp();
+  // Try again, but seldom while our own network is on: every try takes the radio away from it.
+  if (!is && !scanning && dropAt && now - dropAt > (apOn ? 30000u : 2000u)) { dropAt = now; esp_wifi_connect(); }
 }
 // After a restart: the disk of last time, from the NAS.
 static void lastDisk() {
@@ -579,6 +594,13 @@ void setup() {
   esp_timer_handle_t timer;
   esp_timer_create(&tick, &timer); esp_timer_start_periodic(timer, 1000);
   WiFi.persistent(false);
+  WiFi.setAutoReconnect(false);      // wifiLoop does it
+  WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t i) {
+    const uint8_t r = i.wifi_sta_disconnected.reason;
+    dropAt = millis() | 1;
+    if (r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || r == WIFI_REASON_HANDSHAKE_TIMEOUT || r == WIFI_REASON_AUTH_FAIL) wifiError = 1;
+    else if (r == WIFI_REASON_NO_AP_FOUND) wifiError = 2;
+  }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   if (ssid.length()) join(); else startAp();
   triedLast = !memory;
   if (memory) routes();

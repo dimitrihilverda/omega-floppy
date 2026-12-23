@@ -76,11 +76,13 @@ form button,.gap{margin-top:14px}
 
   <div id="tab-set" hidden>
     <section><h2>Wi-Fi</h2>
+      <p id="wifierr" class="bad" hidden></p>
       <form id="wifi">
         <button type="button" id="scan">Search for networks</button>
         <label for="ssid">Network</label><input id="ssid" name="ssid" list="nets" maxlength="32" required autocomplete="off"><datalist id="nets"></datalist>
         <div id="found" class="row gap"></div>
         <label for="wpass">Password</label><input id="wpass" name="pass" type="password" maxlength="63" autocomplete="off">
+        <label class="check"><input type="checkbox" id="wshow"> Show the password</label>
         <button class="main">Save and connect</button>
       </form>
     </section>
@@ -153,6 +155,9 @@ function show(d) {
   $('name').textContent = d.loaded ? d.name : 'No disk';
   $('amiga').textContent = d.amiga ? 'Connected to TheA1200 or a computer' : 'No USB connection';
   $('link').textContent = d.rssi ? 'Wi-Fi ' + (d.rssi > -60 ? 'good' : d.rssi > -72 ? 'fair' : 'weak') : 'Setup network'; $('link').className = '';
+  const why = { password: 'The password of ' + d.ssid + ' is not right. Type it again below.', not_found: 'The network ' + d.ssid + ' is not found. Only 2.4 GHz networks can be used.' }[d.wifi_error];
+  $('wifierr').hidden = !why; $('wifierr').textContent = why || '';
+  if (why) { $('link').textContent = d.wifi_error === 'password' ? 'Wi-Fi password is wrong' : 'Wi-Fi not found'; $('link').className = 'bad'; }
   $('about').textContent = 'Version ' + d.fw + ', address ' + d.ip;
   if (document.activeElement !== $('pace')) $('pace').value = d.pace;
 }
@@ -247,6 +252,7 @@ $('nas').onsubmit = async e => {
   filled = false; settings(); folder = '/'; items = []; e.target.elements.pass.value = '';
   if (d.connected) note('The NAS answers. Your games are under NAS.', 'good'); else note(d.error ? 'Saved, but: ' + d.error : 'Saved.', d.error ? 'bad' : 'good');
 };
+$('wshow').onchange = e => { $('wpass').type = e.target.checked ? 'text' : 'password'; };
 $('scan').onclick = async () => {
   $('scan').disabled = true; $('scan').textContent = 'Searching\u2026';
   try {
