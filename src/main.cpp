@@ -30,7 +30,7 @@
 #include "test_disk.h"
 #include "ble_mouse.h"
 
-#define FW_VERSION "0.19-save2"
+#define FW_VERSION "0.19-save3"
 static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
 
 #define FILE_IN_FLASH(sym, id) \
@@ -684,7 +684,7 @@ static void routes() {
   web.on("/api/testdisk", HTTP_POST, [] {
     if (notSaved()) return;
     if (loads) return refuse(409, "a disk from the NAS is on its way", "busy");
-    makeTestDisk(freeDisk(), bootBin, bootBinEnd - bootBin); insertFree("Test disk", ""); json(statusJson()); });
+    makeTestDisk(freeDisk(), bootBin, bootBinEnd - bootBin); insertFree("Test disk", ""); prefs.remove("last"); json(statusJson()); });
   web.on("/api/dav/status", HTTP_GET, nasSettings);
   web.on("/api/dav/config", HTTP_POST, nasConfig);
   web.on("/api/dav/list", HTTP_GET, nasList);
@@ -862,7 +862,7 @@ void setup() {
   for (auto &d : disk) d = (uint8_t *)ps_malloc(GwDrive::ADF_SIZE);
   arena = (uint8_t *)ps_malloc(ARENA);
   const bool memory = disk[0] && disk[1] && arena;
-  if (memory && !(prefs.isKey("last") && prefs.getString("last").length())) {
+  if (memory && !prefs.isKey("last")) {           // a new board, or the test disk was in; after an eject it stays empty
     makeTestDisk(disk[0], bootBin, bootBinEnd - bootBin);
     drive.insertAtBoot(disk[0]);
     loaded = true; diskName = "Test disk";
