@@ -204,7 +204,7 @@ var AppLogic = (function () {
       restart: 'Restart', restart_q: 'Restart the OMEGA-Floppy?', restart_s: 'The drives are gone for a few seconds.',
       ip: 'IP address', heap: 'Free memory', stick: 'Stick', home_wifi: 'Home Wi-Fi', network: 'Network',
       password: 'Password', scan: 'Scan', join: 'Save & join', no_fleet: 'No other devices seen.', updating: 'Updating…',
-      done_restart: 'Done, the OMEGA-Floppy restarts.', storing: 'Storing…',
+      done_restart: 'Done, the OMEGA-Floppy restarts.', storing: 'Storing…', save_wait: 'Changes not on the NAS yet: keep the power on', save_done: 'Your changes are on the NAS', save_used: 'Your saved version', save_err: 'Not saved yet: {0}', save_orig: 'Load original', save_s: 'The Amiga can save on this disk. Your changes go into a file of their own next to it on the NAS; the original stays as it is',
       lose_q: 'Replace the disk in {0}?', lose_s: 'What the Amiga wrote to it is not on the stick and will be lost.', replace: 'Replace',
       keep_failed: 'not kept: the stick refused it', fav: 'Favourite', favs: 'Favourites', no_favs: 'No favourites yet.', contents: 'Contents', reading: 'Reading the disk…', refresh: 'Refresh', df0_only: 'DF0 only', keep_one: 'Only this disk', keep_game: 'Whole game ({0} disks)',
       keep_all: 'Whole game on stick', keeping_n: 'Keeping {0} of {1}…', kept_n: '{0} disks on the stick', dav_https_s: 'Encrypted (the certificate is not checked)', head_pos: 'Head', selftest: 'Self-test', selftest_s: 'The drive checks itself on cylinder 40, head 1',
@@ -240,7 +240,7 @@ var AppLogic = (function () {
       restart: 'Herstarten', restart_q: 'OMEGA-Floppy herstarten?', restart_s: 'De drives zijn een paar seconden weg.',
       ip: 'IP-adres', heap: 'Vrij geheugen', stick: 'Stick', home_wifi: 'Thuis-Wi-Fi', network: 'Netwerk',
       password: 'Wachtwoord', scan: 'Zoeken', join: 'Opslaan & verbinden', no_fleet: 'Geen andere apparaten gezien.', updating: 'Bijwerken…',
-      done_restart: 'Klaar, de OMEGA-Floppy herstart.', storing: 'Opslaan…',
+      done_restart: 'Klaar, de OMEGA-Floppy herstart.', storing: 'Opslaan…', save_wait: 'Wijzigingen nog niet op de NAS: laat de stroom aan', save_done: 'Je wijzigingen staan op de NAS', save_used: 'Je opgeslagen versie', save_err: 'Nog niet opgeslagen: {0}', save_orig: 'Origineel laden', save_s: 'De Amiga kan op deze disk opslaan. Je wijzigingen komen in een eigen bestand ernaast op de NAS; het origineel blijft zoals het is',
       lose_q: 'Disk in {0} vervangen?', lose_s: 'Wat de Amiga erop schreef staat niet op de stick en gaat verloren.', replace: 'Vervangen',
       keep_failed: 'niet bewaard: de stick weigerde', fav: 'Favoriet', favs: 'Favorieten', no_favs: 'Nog geen favorieten.', contents: 'Inhoud', reading: 'Disk lezen…', refresh: 'Vernieuwen', df0_only: 'alleen DF0', keep_one: 'Alleen deze disk', keep_game: 'Hele spel ({0} disks)',
       keep_all: 'Hele spel op stick', keeping_n: 'Bewaren {0} van {1}…', kept_n: '{0} disks op de stick', dav_https_s: 'Versleuteld (het certificaat wordt niet gecontroleerd)', head_pos: 'Kop', selftest: 'Zelftest', selftest_s: 'De drive test zichzelf op cilinder 40, kop 1',
@@ -336,6 +336,10 @@ var AppLogic = (function () {
     function card(id, loaded, name, wp, kept, stored) {
       var line = keptLine(kept, lang) || (!loaded ? '' : stored === undefined ? Math.round((st.size || 0) / 1024) + ' KB' :
         stored ? t('stored', lang) + ' · 880 KB' : t('storing', lang));
+      // a drive that saves to the NAS (/status save): a problem first, also when it is about the disk before this one
+      var sv = id === 'DF0' && st.save;
+      if (sv) line = sv.error && sv.pending ? t('save_err', lang, [sv.error]) : sv.pending ? t('save_wait', lang) : !loaded ? '' :
+        stored ? t('save_done', lang) : sv.used ? t('save_used', lang) : Math.round((st.size || 0) / 1024) + ' KB';
       cards.push({ id: id, label: (names && names[id === 'DF1' ? 1 : 0]) || id, loaded: !!loaded, name: loaded ? name : t('no_disk', lang), wp: !!wp, line: line,
                    dimmed: busy, reason: busy ? t('amiga_busy', lang) : '' });
     }
@@ -1066,7 +1070,7 @@ var UI = (function () {
         el.appendChild(b);
       }
       view.appendChild(el);
-      if (ui.features.indexOf('wp') >= 0) view.appendChild(setRow(ui.t('wp') + ' ' + c.label, ui.t('wp_s'), c.wp, function () {
+      if (ui.features.indexOf('wp') >= 0) view.appendChild(setRow(ui.t('wp') + ' ' + c.label, ui.t(st.save && !c.wp ? 'save_s' : 'wp_s'), c.wp, function () {
         ui.post('/api/disk/wp?' + ui.q({ drive: d, on: c.wp ? 0 : 1 })).then(ui.refresh).then(function () { ui.render(); }).catch(ui.fail);
       }));
       if (stick) view.appendChild(actRow(ui.t('blank'), ui.t('blank_s', c.label), function () {
@@ -1396,7 +1400,10 @@ var UI = (function () {
   function join(dir, name) { return (dir === '/' ? '' : dir) + '/' + name; }
   function davFile(p) { return '/api/dav/file?path=' + encodeURIComponent(p); }
 
+  var saves = 0;
   function list(p, fresh) {
+    var done = ((ui.status || {}).save || {}).done || 0;      // a new save: a folder may hold one file more
+    if (done !== saves) { saves = done; Object.keys(lists).forEach(function (k) { if (k !== '/') delete lists[k]; }); }
     if (!fresh && lists[p]) return Promise.resolve(lists[p]);
     return ui.api('/api/dav/list?' + ui.q(fresh ? { path: p, fresh: 1 } : { path: p })).then(function (l) {
       lists[p] = l;
@@ -1416,13 +1423,13 @@ var UI = (function () {
 
   // Disks of the NAS folder dir into drives (0, 1), one after the other, as one job: the questions first (a disk that
   // would lose the Amiga's writes), then the folder's row, its page and each disk's row fill until every disk is in.
-  function loadDisks(dir, disks, drives) {
+  function loadDisks(dir, disks, drives, original) {
     (function ask(i) {
       if (i < drives.length) { ui.beforeLoad(drives[i], function () { ask(i + 1); }); return; }
       if (!ui.jobStart(dir, 'load', disks, drives.map(ui.driveName))) return;
       (function next(k) {
         if (k >= disks.length) { ui.jobSet({ state: 'ok' }); ui.refresh(); return; }
-        ui.postJob('/api/dav/load?' + ui.q({ path: join(dir, disks[k]), drive: drives[k] }))
+        ui.postJob('/api/dav/load?' + ui.q(original ? { path: join(dir, disks[k]), drive: drives[k], original: 1 } : { path: join(dir, disks[k]), drive: drives[k] }))
           .then(function () { ui.jobSet({ done: k + 1 }); ui.refresh(); next(k + 1); })
           .catch(function (e) { ui.jobSet({ state: 'fail', error: ui.errText(e) }); });
       })(0);
@@ -1464,7 +1471,10 @@ var UI = (function () {
       ui.sheet(ui.t('keep'), name, [{ label: ui.t('cancel') }, { label: ui.t('keep_one'), fn: function () { keepDisks(path, [name]); } },
         { label: ui.t('keep_game', all.length), cls: 'primary', fn: function () { keepDisks(path, all); } }]);
     } });
-    ui.sheet(name, '880 KB', b);
+    // with a saved version next to it, that is what Load takes
+    var own = lists[path] && lists[path].files.some(function (f) { return f.name === name + '.save'; });
+    if (own) b.splice(1, 0, { label: ui.t('save_orig'), fn: function () { loadDisks(path, [name], [0], true); } });
+    ui.sheet(name, own ? ui.t('save_used') : '880 KB', b);
   }
 
   // A game folder's row: its name opens it; its disks show when known; DF0 and (from two disks) DF0+DF1 load it.

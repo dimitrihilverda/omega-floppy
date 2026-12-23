@@ -30,11 +30,35 @@ public:
     if (code == 200 && size && http.getSize() >= 0 && (uint32_t)http.getSize() != size) { drop(); error = "wrong size"; return false; }
     return finish(code, 200, data);
   }
+  bool missing() const { return last == 404; }                    // the last get: there is no such file
+  // A file to the NAS. One that is there already is only replaced by move(), so a transfer that breaks off harms nothing.
+  bool put(const NasServer &s, const String &path, size_t n, std::function<void(uint8_t *, size_t)> fill, std::function<void()> rewind) {
+    return changed(request(s, fullPath(s, path), [&] {
+      http.setTimeout(20000);                                      // the server may need a moment to store it
+      http.addHeader("Content-Type", "application/octet-stream");
+      rewind();
+      Source body(fill, n);
+      return http.sendRequest("PUT", &body, n);
+    }));
+  }
+  bool move(const NasServer &s, const String &from, const String &to) {
+    const std::string dest = percentEncode(fullPath(s, to));
+    String site = String(s.https ? "https://" : "http://") + s.host;
+    if (s.port != (s.https ? 443 : 80)) site += String(":") + s.port;
+    auto ask = [&](const String &where) { return changed(request(s, fullPath(s, from), [&] {
+      http.setTimeout(20000);
+      http.addHeader("Destination", where);
+      http.addHeader("Overwrite", "T");
+      return http.sendRequest("MOVE");
+    })); };
+    // behind a proxy a server may not know itself by the name we use: then the path alone
+    return ask(site + dest.c_str()) || (last >= 400 && last != 401 && last != 403 && ask(dest.c_str()));
+  }
   void idle() { if (inUse && millis() - lastUse > 10000) drop(); }  // do not keep the server waiting for ever
 
 private:
   WiFiClient plain; WiFiClientSecure secure; HTTPClient http;
-  String server; bool inUse = false, kept = false; uint32_t lastUse = 0;
+  String server; int last = 0; bool inUse = false, kept = false; uint32_t lastUse = 0;
 
   struct Sink : Stream {                                           // what HTTPClient writes the body to
     Data &data; bool stopped = false;
@@ -44,6 +68,15 @@ private:
     int available() override { return 0; }
     int read() override { return -1; }
     int peek() override { return -1; }
+  };
+  struct Source : Stream {                                         // what HTTPClient reads a file to send from
+    std::function<void(uint8_t *, size_t)> &fill; size_t left;
+    Source(std::function<void(uint8_t *, size_t)> &f, size_t n) : fill(f), left(n) {}
+    int available() override { return left; }
+    size_t readBytes(char *p, size_t n) override { if (n > left) n = left; fill((uint8_t *)p, n); left -= n; return n; }
+    int read() override { uint8_t c; return readBytes((char *)&c, 1) ? c : -1; }
+    int peek() override { return -1; }
+    size_t write(uint8_t) override { return 0; }
   };
   static std::string fullPath(const NasServer &s, const String &path) {
     std::string f = s.folder.c_str();
@@ -72,18 +105,38 @@ private:
     if (code < 0 && code != HTTPC_ERROR_READ_TIMEOUT && reused) { drop(); open(s, path); code = send(); }
     return code;
   }
+  bool changed(int code) {
+    last = code;
+    const bool ok = code == 200 || code == 201 || code == 204;
+    if (!ok) explain(code);
+    drop();                                                        // some answers have no length: not worth waiting for
+    lastUse = millis();
+    return ok;
+  }
+  void explain(int code) {
+    if (code == 401 || code == 403) error = "the NAS refuses the user name or password";
+    else if (code == 404) error = "not found on the NAS";
+    else if (code < 0) error = "no answer from the NAS (" + HTTPClient::errorToString(code) + ")";
+    else error = "the NAS answers with code " + String(code);
+  }
   bool finish(int code, int wanted, Data data) {
-    bool ok = false;
+    bool ok = false, clean = false;
+    last = code;
     if (code == wanted) {
       Sink sink(data);
       const int n = http.writeToStream(&sink);
       ok = n >= 0 && !sink.stopped;
       if (!ok) error = sink.stopped ? String("wrong size") : "the transfer broke off (" + HTTPClient::errorToString(n) + ")";
-    } else if (code == 401 || code == 403) error = "the NAS refuses the user name or password";
-    else if (code == 404) error = "not found on the NAS";
-    else if (code < 0) error = "no answer from the NAS (" + HTTPClient::errorToString(code) + ")";
-    else error = "the NAS answers with code " + String(code);
-    if (ok) http.end(); else drop();
+      clean = ok;
+    } else {
+      explain(code);
+      if (code == 404 && http.getSize() >= 0) {                    // read its message, and the connection can stay
+        Data none = [](const uint8_t *, size_t) { return true; };
+        Sink sink(none);
+        clean = !http.getSize() || http.writeToStream(&sink) >= 0;
+      }
+    }
+    if (clean) http.end(); else drop();
     lastUse = millis();
     return ok;
   }

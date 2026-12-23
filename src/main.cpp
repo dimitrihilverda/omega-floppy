@@ -26,10 +26,11 @@
 #include "nas.h"
 #include "list_cache.h"
 #include "gw_drive.h"
+#include "save_file.h"
 #include "test_disk.h"
 #include "ble_mouse.h"
 
-#define FW_VERSION "0.18"
+#define FW_VERSION "0.19-save2"
 static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
 
 #define FILE_IN_FLASH(sym, id) \
@@ -81,6 +82,23 @@ static volatile bool stopUsb = false, wantFlash = false;
 static bool loaded = false;
 static uint32_t loadId = 0;
 static String diskName, nasPath;
+// What the Amiga writes goes to the NAS as a file of its own, <disk>.adf.save, next to the disk it came from
+// (save_file.h); from then on that is laid over the original when it is loaded. The original is never written. Until
+// that file is there, the memory of the disk is not used for another one.
+struct Image {
+  String path; NasServer server;    // where it came from; no path: it cannot be saved
+  bool original = false, fromSave = false;
+  volatile uint32_t writes = 0, saved = 0, at = 0;
+  uint32_t crc = 0;                 // of the original
+  uint8_t map[SaveFile::MAP];       // the sectors that differ from it
+  bool pending() const { return writes != saved; }
+};
+static Image image[2];              // of disk[0] and disk[1]
+static bool protect = true;         // /api/disk/wp
+static volatile uint32_t saves = 0, saveRetry = 0, restartAt = 0;
+static char saveError[96] = "";     // written by nasTask
+static bool pending() { return image[0].pending() || image[1].pending(); }
+static bool canWrite(int k) { return !protect && image[k].path.length() && !image[k].original; }
 
 struct Locked { Locked() { xSemaphoreTake(driveLock, portMAX_DELAY); } ~Locked() { xSemaphoreGive(driveLock); } };
 
@@ -147,6 +165,8 @@ void tud_cdc_rx_cb(uint8_t) {
   uint8_t b[64];
   Locked l;
   while (const uint32_t n = tud_cdc_n_read(0, b, sizeof b)) for (uint32_t i = 0; i < n; i++) drive.receive(b[i], millis());
+  static uint32_t changes = 0;
+  if (drive.changes != changes) { changes = drive.changes; Image &m = image[inDrive]; m.at = millis(); m.writes = m.writes + 1; }
   pump();
 }
 void tud_cdc_tx_complete_cb(uint8_t) { Locked l; pump(); }
@@ -179,9 +199,12 @@ static void toBootloader() {
 
 static uint8_t *freeDisk() { return disk[1 - inDrive]; }
 // The free buffer holds a whole disk: into the drive with it.
-static void insertFree(const String &name, const String &nas) {
-  { Locked l; drive.insert(freeDisk(), millis()); }   // from here the old one is free
-  inDrive = 1 - inDrive;
+static bool freeInUse() { return image[1 - inDrive].pending(); }
+static void insertFree(const String &name, const String &nas, const NasServer *server = nullptr, bool original = false, bool fromSave = false) {
+  Image &m = image[1 - inDrive];    // of a NAS disk doLoad filled in crc and map
+  m.path = server ? nas : String(); if (server) m.server = *server;
+  m.original = original; m.fromSave = fromSave; m.writes = m.saved = 0;
+  { Locked l; drive.insert(freeDisk(), canWrite(1 - inDrive), m.map); inDrive = 1 - inDrive; }   // from here the old one is free, once it is saved
   loaded = true; loadId++; diskName = name; nasPath = nas;
   prefs.putString("last", nas);
 }
@@ -203,7 +226,7 @@ static void readSettings() {
   nasHost = s("dhost"); nasUser = s("duser"); nasPass = s("dpass"); nasDir = s("dpath", "/");
   nasOn = prefs.getBool("don", false); nasHttps = prefs.getBool("dhttps", false); nasPort = prefs.getUShort("dport", 80);
   pace = prefs.getUShort("pace", 260); txPower = prefs.getChar("txp", 78);
-  dutch = prefs.getBool("nl", false); skin = s("skin"); favs = s("favs");
+  dutch = prefs.getBool("nl", false); protect = prefs.getBool("wp", true); skin = s("skin"); favs = s("favs");
 }
 
 // ---- replies ------------------------------------------------------------------------
@@ -265,23 +288,30 @@ static String wifiState() {
 }
 static String statusJson() {
   return String("{\"fw\":\"" FW_VERSION "\",\"loaded\":") + yes(loaded) + ",\"name\":" + quoted(diskName) +
-    ",\"size\":901120,\"max\":901120,\"load_id\":" + loadId + ",\"wp\":true,\"amiga\":" + yes(tud_mounted()) +
+    ",\"size\":901120,\"max\":901120,\"load_id\":" + loadId + ",\"wp\":" + yes(!loaded ? protect : !canWrite(inDrive)) + (loaded && image[inDrive].writes ? String(",\"stored\":") + yes(!image[inDrive].pending()) : String()) +
+    ",\"save\":{\"able\":" + yes(loaded && image[inDrive].path.length() && !image[inDrive].original) + ",\"used\":" + yes(loaded && image[inDrive].fromSave) + ",\"pending\":" + (image[0].pending() + image[1].pending()) +
+    ",\"done\":" + saves + ",\"error\":" + quoted(saveError) + "},\"amiga\":" + yes(tud_mounted()) +
     ",\"mode\":\"wifi\",\"devname\":\"" + HOST + "\",\"ssid\":" + quoted(ssid) + ",\"ip\":\"" + address() +
     "\",\"rssi\":" + (joined() ? WiFi.RSSI() : 0) + ",\"wifi_error\":\"" + (joined() || !wifiError ? "" : wifiError == 1 ? "password" : "not_found") + "\",\"mouse\":{\"state\":\"" + BleMouse::state() + "\",\"name\":" + quoted(BleMouse::name()) + ",\"moves\":" + BleMouse::reports + ",\"sent\":" + mouseSent + ",\"missed\":" + mouseMissed + ",\"error\":" + BleMouse::lastError + ",\"code\":" + BleMouse::lastCode + ",\"seen\":" + BleMouse::seen + ",\"tries\":" + BleMouse::tries + "},\"wifi\":" + wifiState() + ",\"heap\":" + ESP.getFreeHeap() + ",\"psram\":" + ESP.getFreePsram() +
     ",\"pace\":" + pace + ",\"txpower\":" + txPower + ",\"held\":[" + slowest[0] + "," + slowest[1] + "," + slowest[2] + "," + slowest[3] + "," + slowest[4] + "],\"uptime\":" + millis() / 1000 + ",\"loading\":" + loads + ",\"gw\":{\"cmds\":" + drive.stats.cmds + ",\"reads\":" + drive.stats.reads + ",\"bad\":" + drive.stats.badCmds +
-    ",\"resyncs\":" + drive.stats.resyncs + ",\"last\":" + drive.lastCmd + "}}";
+    ",\"writes\":" + drive.stats.writes + ",\"sectors\":" + drive.stats.sectors + ",\"refused\":" + drive.stats.badSectors + ",\"odd\":" + drive.stats.odd + ",\"resyncs\":" + drive.stats.resyncs + ",\"last\":" + drive.lastCmd + "}}";
 }
 static void infoJson() {
   json(String("{\"device\":\"") + NAME + "\",\"firmware\":\"" FW_VERSION "\",\"lang\":\"" + (dutch ? "nl" : "en") +
     "\",\"drive_names\":[\"DF0\"],\"heap_free\":" + ESP.getFreeHeap() + ",\"psram_free\":" + ESP.getFreePsram() +
-    ",\"features\":[\"drives\",\"webdav\",\"skins\",\"testdisk\",\"ota\",\"wifi\",\"lang\",\"mouse\"]}");
+    ",\"features\":[\"drives\",\"webdav\",\"skins\",\"testdisk\",\"ota\",\"wifi\",\"lang\",\"mouse\",\"wp\",\"save\"]}");
 }
 
 // ---- a disk from the browser ----------------------------------------------------------
+static bool notSaved() {            // the memory for a next disk still holds changes that are not on the NAS
+  if (!freeInUse()) return false;
+  refuse(409, "what the Amiga wrote to the disk before is not on the NAS yet, try again in a moment", "unsaved");
+  return true;
+}
 static size_t upLen; static bool upBad, upBusy; static String upName;
 static void uploadPart() {
   HTTPUpload &u = web.upload();
-  if (u.status == UPLOAD_FILE_START) { upLen = 0; upBusy = loads > 0; upBad = upBusy; upName = u.filename; }
+  if (u.status == UPLOAD_FILE_START) { upLen = 0; upBusy = loads > 0 || freeInUse(); upBad = upBusy; upName = u.filename; }
   else if (u.status == UPLOAD_FILE_WRITE) {
     if (upLen + u.currentSize > GwDrive::ADF_SIZE) upBad = true;
     if (!upBad) { memcpy(freeDisk() + upLen, u.buf, u.currentSize); upLen += u.currentSize; }
@@ -290,6 +320,7 @@ static void uploadPart() {
 static void uploadDone() {
   const bool ok = !upBad && upLen == GwDrive::ADF_SIZE;
   upLen = 0;
+  if (notSaved()) return;
   if (upBusy) return refuse(409, "a disk from the NAS is on its way", "busy");
   if (!ok) return refuse(400, "not an ADF of 880 KB", "not_adf");
   insertFree(upName, "");
@@ -303,7 +334,7 @@ struct Job {
   uint16_t port; bool https;
   bool browser;                     // false: the last disk, after a restart
   WiFiClient client;                // waits for the answer
-  bool ok = false; String err;
+  bool ok = false, original = false, fromSave = false; String err;
   Job(Kind k, const String &p, bool b) : kind(k), path(p), host(nasHost), user(nasUser), pass(nasPass), dir(nasDir),
                                          port(nasPort), https(nasHttps), browser(b) { if (b) client = web.client(); }
   NasServer server() const { return {host, user, pass, dir, port, https}; }
@@ -311,8 +342,9 @@ struct Job {
 static QueueHandle_t jobs;
 static Nas nas;                     // for nasTask only
 static Job *volatile fetched;       // a LOAD that is done, for the net task
-static bool ask(Job::Kind kind, const String &path, bool browser = true) {
+static bool ask(Job::Kind kind, const String &path, bool browser = true, bool original = false) {
   Job *j = new Job(kind, path, browser);
+  j->original = original;
   if (kind == Job::LOAD) loads++;
   // a disk goes before the lists and pictures
   if (kind == Job::LOAD ? xQueueSendToFront(jobs, &j, 0) : uxQueueSpacesAvailable(jobs) > 4 && xQueueSend(jobs, &j, 0)) return true;
@@ -420,12 +452,47 @@ static void doFile(Job &j) {        // a cover, or a game's notes
   }
   sendAll(j.client, t);
 }
+// The changes of one disk to the NAS: first under another name, so that a transfer that breaks off leaves the save of
+// last time as it was.
+static bool doSave(int k) {
+  Image &m = image[k];
+  const uint32_t w = m.writes;
+  const String to = m.path + ".save", part = to + ".tmp";
+  uint8_t map[SaveFile::MAP];
+  { Locked l; memcpy(map, m.map, sizeof map); }
+  SaveFile::Writer file(map, disk[k], m.crc);
+  bool ok = nas.put(m.server, part, SaveFile::size(map), [&](uint8_t *p, size_t n) { file.read(p, n); }, [&] { file.rewind(); });
+  if (ok && m.writes != w) return false;          // the Amiga went on writing: once more, when it is done
+  ok = ok && nas.move(m.server, part, to);
+  if (ok) { m.saved = w; m.fromSave = true; saves = saves + 1; saveError[0] = 0; }
+  else { strlcpy(saveError, nas.error.c_str(), sizeof saveError); saveRetry = (millis() + 10000) | 1; }
+  return ok && !m.pending();
+}
+static void saveDue() {
+  if (saveRetry && (int32_t)(millis() - saveRetry) < 0) return;
+  saveRetry = 0;
+  for (int k : {1 - inDrive, (int)inDrive})
+    if (image[k].pending() && (k != inDrive || restartAt || millis() - image[k].at > 3000)) { doSave(k); return; }
+}
 static void doLoad(Job &j) {
+  if (freeInUse() && !doSave(1 - inDrive)) { j.err = String("the changes to the disk before are not on the NAS yet: ") + saveError; return; }
   size_t len = 0;
+  Image &m = image[1 - inDrive];
+  m.crc = 0; memset(m.map, 0, sizeof m.map);
   j.ok = nas.get(j.server(), j.path, GwDrive::ADF_SIZE, [&](const uint8_t *d, size_t n) {
     if (len + n > GwDrive::ADF_SIZE) return false;
     memcpy(freeDisk() + len, d, n); len += n;
+    m.crc = esp_rom_crc32_le(m.crc, d, n);
     return true; }) && len == GwDrive::ADF_SIZE;
+  if (j.ok && !j.original) {
+    SaveFile::Reader file(freeDisk());
+    const bool there = nas.get(j.server(), j.path + ".save", 0, [&](const uint8_t *d, size_t n) { return file.feed(d, n); });
+    if (there || !nas.missing()) {  // never on without it: the game would start afresh, and save over it
+      j.ok = j.fromSave = there && file.complete() && file.original() == m.crc;
+      if (!j.ok) { j.err = !there && nas.error != "wrong size" ? "your saved version: " + nas.error : file.complete() ? String("your saved version belongs to another disk than the one on the NAS now") : String("your saved version is damaged"); return; }
+      memcpy(m.map, file.map(), sizeof m.map);
+    }
+  }
   j.err = nas.error.length() ? nas.error : String("the transfer broke off");
 }
 static void doProbe(Job &j) {
@@ -436,6 +503,7 @@ static void doProbe(Job &j) {
 static void nasTask(void *) {
   for (;;) {
     Job *j;
+    saveDue();
     if (!xQueueReceive(jobs, &j, pdMS_TO_TICKS(500))) { nas.idle(); continue; }
     if (j->kind == Job::LOAD) {     // the net task puts it in the drive and answers
       doLoad(*j);
@@ -455,7 +523,7 @@ static uint32_t lastNext = 0; static int lastTries = 0;
 static void loadsDone() {
   Job *j = fetched;
   if (!j) return;
-  if (j->ok && (j->browser || !triedLast)) insertFree(j->path.substring(j->path.lastIndexOf('/') + 1), j->path);
+  if (j->ok && (j->browser || !triedLast)) { const NasServer s = j->server(); insertFree(j->path.substring(j->path.lastIndexOf('/') + 1), j->path, &s, j->original, j->fromSave); }
   if (j->browser) {
     if (j->ok) { head(j->client, 200, "application/json"); sendAll(j->client, statusJson()); }
     else if (j->err == "wrong size") refuse(j->client, 400, "not an ADF of 880 KB", "not_adf");
@@ -485,7 +553,7 @@ static void nasLoad() {
   String path;
   if (!nasReady() || !nasPathOk(path)) return;
   triedLast = true;
-  ask(Job::LOAD, path);
+  ask(Job::LOAD, path, true, web.arg("original") == "1");
 }
 static void nasSettings() {
   json(String("{\"enabled\":") + yes(nasOn) + ",\"https\":" + yes(nasHttps) + ",\"host\":" + quoted(nasHost) + ",\"port\":" + nasPort +
@@ -585,7 +653,15 @@ static void otaPart() {
   else if (u.status == UPLOAD_FILE_END) Update.end(true);
   else Update.abort();
 }
-static void restartSoon() { delay(500); ESP.restart(); }
+static void restartSoon() { restartAt = millis() | 1; }     // netTask does it, after what is still to be saved
+static void setProtect() {
+  const bool on = web.arg("on") != "0";
+  if (!on && loaded && (!image[inDrive].path.length() || image[inDrive].original))
+    return refuse(409, image[inDrive].original ? "this is the original: load your own version to go on with it" : "only a disk from the NAS can be saved", "cannot_save");
+  protect = on; prefs.putBool("wp", on);
+  if (loaded) { Locked l; drive.insert(disk[inDrive], canWrite(inDrive), image[inDrive].map); }   // the Amiga looks at the tab when a disk goes in
+  json(statusJson());
+}
 
 static void routes() {
   static const char *wanted[] = {"If-None-Match"};
@@ -604,7 +680,9 @@ static void routes() {
   web.on("/status", HTTP_GET, [] { json(statusJson()); });
   web.on("/upload", HTTP_POST, uploadDone, uploadPart);
   web.on("/eject", HTTP_POST, [] { triedLast = true; ejectDisk(); json(statusJson()); });
+  web.on("/api/disk/wp", HTTP_POST, setProtect);
   web.on("/api/testdisk", HTTP_POST, [] {
+    if (notSaved()) return;
     if (loads) return refuse(409, "a disk from the NAS is on its way", "busy");
     makeTestDisk(freeDisk(), bootBin, bootBinEnd - bootBin); insertFree("Test disk", ""); json(statusJson()); });
   web.on("/api/dav/status", HTTP_GET, nasSettings);
@@ -632,7 +710,7 @@ static void routes() {
     if (Update.hasError() || !Update.isFinished()) return refuse(400, Update.errorString(), "ota");
     json("{\"ok\":true}"); restartSoon(); }, otaPart);
   web.on("/api/system/reboot", HTTP_POST, [] { json("{\"ok\":true}"); restartSoon(); });
-  web.on("/flash", HTTP_POST, [] { json("{\"ok\":true}"); delay(500); toBootloader(); });
+  web.on("/flash", HTTP_POST, [] { if (pending()) return refuse(409, "not everything is on the NAS yet", "unsaved"); json("{\"ok\":true}"); delay(500); toBootloader(); });
   web.onNotFound([] {               // a phone that looks for the internet finds the Wi-Fi page
     if (apOn && !joined() && web.method() == HTTP_GET) { web.sendHeader("Location", "http://192.168.4.1/wifi"); return web.send(302, "text/plain", ""); }
     refuse(404, "not found", "not_found"); });
@@ -771,6 +849,7 @@ static void netTask(void *) {
     web.serve(); timed(1);
     scanDone(); timed(2);
     loadsDone(); lastDisk(); timed(3);
+    if (restartAt && millis() - restartAt > 500 && (!pending() || millis() - restartAt > 45000)) ESP.restart();
     delay(2); timed(4);
   }
 }
