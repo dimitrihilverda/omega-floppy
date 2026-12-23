@@ -662,6 +662,7 @@ var UI = (function () {
 
   // A sheet: title, sentence, buttons [{label, cls, fn}]; the safe choice first (left), the action last.
   ui.sheet = function (title, text, buttons, body) {
+    trackSheet();
     var s = $('sheet');
     s.innerHTML = '<h3>' + ui.esc(title) + '</h3>' + (text ? '<p>' + ui.esc(text) + '</p>' : '');
     if (body) s.appendChild(body);
@@ -714,9 +715,97 @@ var UI = (function () {
     try { localStorage.setItem('fd_tab', tab); } catch (e) { /* private window */ }
     renderNav();
     ui.render();
-    window.scrollTo(0, 0);
+    setY(0);
   };
+  // The browser's back button (a phone's back gesture) takes one step back in here: a tab, a page, a folder or a game
+  // is a step; a letter or a search is not, but is remembered with the list's scroll position. While a sheet is open a
+  // copy of the step (twin) lies on top, so back closes the sheet; closed by its button, the copy is used up later.
+  // It is the body that scrolls here, not the window.
+  function getY() { return document.body.scrollTop || window.scrollY; }
+  function setY(y) { document.body.scrollTop = y; window.scrollTo(0, y); }
+  ui.keeps = {};       // tab -> { get, set }: where a view is (its folder)
+  var cur = null, popping = false;
+  function where() {
+    var s = { tab: ui.tab, sub: ui.sub || null };
+    if (ui.keeps[ui.tab]) s.at = ui.keeps[ui.tab].get();
+    return s;
+  }
+  function step(s) { return JSON.stringify([s.tab, s.sub, s.at ? s.at.path : null]); }
+  function apply(s) {
+    ui.tab = s.tab;
+    ui.sub = s.sub;
+    if (s.at && ui.keeps[s.tab]) ui.keeps[s.tab].set(s.at);
+  }
+  // The same step, with its letter and search as they are now.
+  ui.mark = function () {
+    var s = where();
+    if (!cur || step(s) !== step(cur)) return;
+    cur.at = s.at;
+    history.replaceState(cur, '');
+  };
+  function track() {
+    var s = where();
+    if (!cur || popping) return;
+    if (step(s) === step(cur)) { ui.mark(); return; }
+    if (cur.twin) { s.from = cur.from; history.replaceState(s, ''); }
+    else {
+      cur.y = getY();
+      history.replaceState(cur, '');
+      s.from = step(cur);
+      history.pushState(s, '');
+    }
+    cur = s;
+    setY(0);   // a new page or folder starts at the top
+  }
+  function trackStart() {
+    history.scrollRestoration = 'manual';
+    var s = history.state;
+    if (s && s.tab && ui.views[s.tab]) { apply(s); cur = s; return; }   // the page was reloaded
+    s = where();
+    if (s.tab !== 'drives') {                                           // opened on the tab of last time: back goes to Drives first
+      var home = { tab: 'drives', sub: null };
+      history.replaceState(home, '');
+      s.from = step(home);
+      history.pushState(s, '');
+    } else history.replaceState(s, '');
+    cur = s;
+  }
+  function trackSheet() {
+    if (!cur || cur.twin) return;
+    cur.y = getY();
+    history.replaceState(cur, '');
+    cur = JSON.parse(JSON.stringify(cur));
+    cur.twin = true;
+    history.pushState(cur, '');
+  }
+  // A page's own back button: the step back when that is where it leads, so that the two agree.
+  ui.up = function (tab) {
+    if (cur && cur.from === step({ tab: tab, sub: null })) history.back();
+    else ui.go(tab);
+  };
+  window.addEventListener('popstate', function (e) {
+    var s = e.state, was = cur;
+    if (!s || !s.tab || !was) return;
+    cur = s;
+    if (!$('veil').hidden) { ui.close(); if (step(s) === step(was)) return; }
+    else if (step(s) === step(was)) { if (was.twin) history.back(); return; }
+    apply(s);
+    popping = true;
+    renderNav();
+    ui.render();
+    popping = false;
+    // the list comes a moment later: scroll as soon as it is long enough
+    var y = s.y || 0, until = Date.now() + 3000;
+    setY(y);
+    (function again() {
+      if (cur !== s || !y || Math.abs(getY() - y) < 2 || Date.now() > until) return;
+      setY(y);
+      setTimeout(again, 60);
+    })();
+  });
+
   ui.render = function () {
+    track();
     var v = ui.views[ui.tab];
     var view = $('view');
     view.innerHTML = '';
@@ -879,6 +968,7 @@ var UI = (function () {
       var last = null;
       try { last = localStorage.getItem('fd_tab'); } catch (e) { /* private window */ }
       ui.tab = last || 'drives';
+      trackStart();
       renderNav();
       ui.loadFavs().then(function () { ui.render(); });
       ui.render();
@@ -1085,7 +1175,7 @@ var UI = (function () {
     var cur = Math.max(0, p.inDrive.indexOf('DF0'));
     var top = ui.h('<div class="bar2"><button class="btn">‹ ' + ui.esc(ui.t('tab_games')) + '</button><h2>' + ui.esc(g.title) +
       '<small></small></h2></div>');
-    top.querySelector('button').onclick = function () { ui.go('games'); };
+    top.querySelector('button').onclick = function () { ui.up('games'); };
     top.appendChild(ui.star(L.favKey(g)));
     ui.jobBind(top, g.folder, top.querySelector('small'));   // fills while a disk of this game loads
     view.appendChild(top);
@@ -1231,6 +1321,7 @@ var UI = (function () {
     }).then(done(ui.t('uploaded'))).catch(ui.fail);
   }
 
+  ui.keeps.files = { get: function () { return { path: path }; }, set: function (a) { path = a.path; } };
   ui.views.files = function (view) {
     var cr = ui.h('<div class="crumbs"></div>');
     L.crumbs(path).forEach(function (c, i) {
@@ -1472,6 +1563,7 @@ var UI = (function () {
     }
     body.appendChild(rows);
     function fill() {
+      ui.mark();
       var me = ++gen;
       rows.innerHTML = '';
       var lookups = [];
@@ -1494,6 +1586,8 @@ var UI = (function () {
   // For the drive cards: a NAS folder's list (kept), a file's URL, and opening a folder here.
   ui.davList = list;
   ui.davFile = davFile;
+  ui.keeps.webdav = { get: function () { return { path: path, letter: letter, search: search }; },
+    set: function (a) { path = a.path; letter = a.letter; search = a.search; } };
   ui.davOpen = function (dir) { path = dir || '/'; letter = ''; search = ''; ui.go('webdav'); };
 
   ui.views.webdav = function (view) {
@@ -1541,7 +1635,7 @@ var UI = (function () {
   }
   function back(view, title) {
     var top = ui.h('<div class="bar2"><button class="btn">‹ ' + ui.esc(ui.t('tab_more')) + '</button><h2>' + ui.esc(title) + '</h2></div>');
-    top.querySelector('button').onclick = function () { ui.go('more'); };
+    top.querySelector('button').onclick = function () { ui.up('more'); };
     view.appendChild(top);
   }
 
