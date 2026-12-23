@@ -1,0 +1,35 @@
+name: Build
+# A tag v* also makes a release with everything in it.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test the NAS listing reader
+        run: g++ -std=c++17 -Wall -o /tmp/t test/propfind_test.cpp && /tmp/t
+      - name: Build
+        run: |
+          pip install platformio
+          pio run
+      - name: Package
+        run: python tools/package.py .pio/build/supermini/merged.bin dist "${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omega-floppy
+          path: dist/*
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" dist/* --title "${{ github.ref_name }}" --generate-notes
