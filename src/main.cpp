@@ -23,10 +23,11 @@
 #include "esp32-hal-tinyusb.h"
 #include "soc/rtc_cntl_reg.h"
 #include "nas.h"
+#include "list_cache.h"
 #include "gw_drive.h"
 #include "test_disk.h"
 
-#define FW_VERSION "0.13"
+#define FW_VERSION "0.16"
 static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
 
 #define FILE_IN_FLASH(sym, id) \
@@ -131,6 +132,7 @@ void tud_cdc_rx_cb(uint8_t) {
 }
 void tud_cdc_tx_complete_cb(uint8_t) { Locked l; pump(); }
 static void freshStart() { Locked l; drive.resetComms(); tud_cdc_n_write_clear(0); }
+static volatile bool wantReport = false;
 void tud_cdc_line_state_cb(uint8_t, bool dtr, bool) {
   static bool was = false;
   if (dtr && !was) freshStart();    // the port was opened
@@ -138,6 +140,7 @@ void tud_cdc_line_state_cb(uint8_t, bool dtr, bool) {
 }
 void tud_cdc_line_coding_cb(uint8_t, cdc_line_coding_t const *c) {
   if (c->bit_rate == 1200) wantFlash = true;   // a PC can flash without the BOOT button
+  if (c->bit_rate == 4800) wantReport = true;  // the state as JSON, for when the Wi-Fi is the problem
   if (c->bit_rate == 10000) freshStart();      // how Greaseweazle host tools ask for a clean start
 }
 
@@ -223,18 +226,27 @@ static void page(const uint8_t *p, const uint8_t *end) {
   web.sendHeader("Content-Encoding", "gzip");
   blob("text/html; charset=utf-8", p, end - p);
 }
+static bool apOn = false;                   // our own network
 static volatile uint8_t wifiError = 0;      // why joining fails: 1 = password, 2 = network not found
 static volatile uint32_t dropAt = 0;
+static volatile uint8_t lastReason = 0; static volatile uint16_t drops = 0;
 static bool joined() { return WiFi.status() == WL_CONNECTED; }
 static String address() { return joined() ? WiFi.localIP().toString() : WiFi.softAPIP().toString(); }
 
 static uint32_t slowest[5];         // ms, the longest each part of netTask has held up the page: Wi-Fi, page, scan, disk, pause
 static int loads;                   // NAS disks asked for and not in the drive yet: they own the free buffer
+// The state of the radio: which access point (the end of its address), and why the last try ended.
+static String wifiState() {
+  wifi_ap_record_t a; const bool on = esp_wifi_sta_get_ap_info(&a) == ESP_OK;
+  char b[8] = ""; if (on) snprintf(b, sizeof b, "%02x:%02x", a.bssid[4], a.bssid[5]);
+  return String("{\"state\":") + WiFi.status() + ",\"ap\":\"" + b + "\",\"channel\":" + (on ? a.primary : 0) + ",\"signal\":" + (on ? a.rssi : 0) +
+    ",\"reason\":" + lastReason + ",\"drops\":" + drops + ",\"setup\":" + yes(apOn) + "}";
+}
 static String statusJson() {
   return String("{\"fw\":\"" FW_VERSION "\",\"loaded\":") + yes(loaded) + ",\"name\":" + quoted(diskName) +
     ",\"size\":901120,\"max\":901120,\"load_id\":" + loadId + ",\"wp\":true,\"amiga\":" + yes(tud_mounted()) +
     ",\"mode\":\"wifi\",\"devname\":\"" + HOST + "\",\"ssid\":" + quoted(ssid) + ",\"ip\":\"" + address() +
-    "\",\"rssi\":" + (joined() ? WiFi.RSSI() : 0) + ",\"wifi_error\":\"" + (joined() || !wifiError ? "" : wifiError == 1 ? "password" : "not_found") + "\",\"heap\":" + ESP.getFreeHeap() + ",\"psram\":" + ESP.getFreePsram() +
+    "\",\"rssi\":" + (joined() ? WiFi.RSSI() : 0) + ",\"wifi_error\":\"" + (joined() || !wifiError ? "" : wifiError == 1 ? "password" : "not_found") + "\",\"wifi\":" + wifiState() + ",\"heap\":" + ESP.getFreeHeap() + ",\"psram\":" + ESP.getFreePsram() +
     ",\"pace\":" + pace + ",\"txpower\":" + txPower + ",\"held\":[" + slowest[0] + "," + slowest[1] + "," + slowest[2] + "," + slowest[3] + "," + slowest[4] + "],\"uptime\":" + millis() / 1000 + ",\"loading\":" + loads + ",\"gw\":{\"cmds\":" + drive.stats.cmds + ",\"reads\":" + drive.stats.reads + ",\"bad\":" + drive.stats.badCmds +
     ",\"resyncs\":" + drive.stats.resyncs + ",\"last\":" + drive.lastCmd + "}}";
 }
@@ -321,13 +333,10 @@ static void listAdd(List &l, const Propfind::Item &e) {
   *l.at(l.n++) = l.used;
   l.used += need;
 }
-static void doList(Job &j) {
-  List l;
-  if (!nas.list(j.server(), j.path, [&](const Propfind::Item &e) { listAdd(l, e); })) return refuse(j.client, 502, nas.error.c_str(), "nas");
-  uint32_t *first = l.at(l.n) + 1;
-  std::sort(first, first + l.n, [](uint32_t a, uint32_t b) { return strcasecmp((char *)arena + a + 5, (char *)arena + b + 5) < 0; });
-  head(j.client, 200, "application/json");
-  String o = "{\"path\":" + quoted(j.path);
+// The list as JSON, in pieces, to whoever wants it: the browser, a checksum, the flash.
+template <class Out> static void emitList(List &l, const String &path, bool kept, Out out) {
+  const uint32_t *first = l.at(l.n) + 1;
+  String o = "{\"path\":" + quoted(path);
   for (int dir = 1; dir >= 0; dir--) {
     o += dir ? ",\"dirs\":[" : "],\"files\":[";
     bool any = false;
@@ -338,10 +347,35 @@ static void doList(Job &j) {
       any = true;
       if (dir) o += quoted((const char *)p + 5);
       else { uint32_t size; memcpy(&size, p, 4); o += "{\"name\":" + quoted((const char *)p + 5) + ",\"size\":" + size + "}"; }
-      if (o.length() > 2000) { sendAll(j.client, o); o = ""; }
+      if (o.length() > 2000) { out(o); o = ""; }
     }
   }
-  sendAll(j.client, o + "],\"truncated\":" + yes(l.full) + "}");
+  out(o + "],\"truncated\":" + yes(l.full) + (kept ? ",\"cached\":true}" : "}"));
+}
+static ListCache kept;
+static uint32_t serverId(const String &host, uint16_t port, bool https, const String &user, const String &dir) {
+  const String s = host + "\n" + port + "\n" + https + "\n" + user + "\n" + dir;
+  return ListCache::sum(0, s.c_str(), s.length());
+}
+// Writing flash holds up everything for a moment, so not while the Amiga reads, and only a list that changed.
+static void keepList(Job &j, List &l) {
+  const uint32_t id = serverId(j.host, j.port, j.https, j.user, j.dir), reads = drive.stats.reads;
+  uint32_t len = 0, crc = 0;
+  emitList(l, j.path, true, [&](const String &o) { crc = ListCache::sum(crc, o.c_str(), o.length()); len += o.length(); });
+  if (kept.same(id, len, crc)) return;
+  delay(300);
+  if (drive.stats.reads != reads || !kept.start(len)) return;
+  emitList(l, j.path, true, [&](const String &o) { kept.add(o.c_str(), o.length()); });
+  kept.finish(id);
+}
+static void doList(Job &j) {
+  List l;
+  if (!nas.list(j.server(), j.path, [&](const Propfind::Item &e) { listAdd(l, e); })) return refuse(j.client, 502, nas.error.c_str(), "nas");
+  uint32_t *first = l.at(l.n) + 1;
+  std::sort(first, first + l.n, [](uint32_t a, uint32_t b) { return strcasecmp((char *)arena + a + 5, (char *)arena + b + 5) < 0; });
+  head(j.client, 200, "application/json");
+  emitList(l, j.path, false, [&](const String &o) { sendAll(j.client, o); });
+  if (j.path == "/" && l.n && !l.full) { j.client.stop(); keepList(j, l); }
 }
 static const char *fileType(String low) {
   low.toLowerCase();
@@ -414,7 +448,11 @@ static void loadsDone() {
 }
 static void nasList() {
   String path;
-  if (nasReady() && nasPathOk(path)) ask(Job::LIST, path);
+  if (!nasReady() || !nasPathOk(path)) return;
+  size_t len;                       // the main folder comes from flash, unless the page asks for a fresh one
+  const uint8_t *p = path == "/" && web.arg("fresh") != "1" ? kept.get(serverId(nasHost, nasPort, nasHttps, nasUser, nasDir), len) : nullptr;
+  if (p) { web.sendHeader("Cache-Control", "no-store"); return blob("application/json", p, len); }
+  ask(Job::LIST, path);
 }
 static void nasFile() {
   String path;
@@ -509,12 +547,13 @@ static void scanDone() {
   head(scanFor, 200, "application/json"); sendAll(scanFor, o + "]}");
   scanFor.stop(); scanning = false;
 }
-static uint32_t apSince = 0, lostSince = 0; static bool apOn = false, joinNow = false;
+static uint32_t apSince = 0, lostSince = 0; static bool joinNow = false;
 static void saveWifi() {
   const String s = web.arg("ssid"), p = web.arg("pass");
   if (!s.length() || s.length() > 32 || p.length() > 63) return json("{\"ok\":false,\"error\":\"no network chosen\"}", 400);
   ssid = s; wifiPass = p;
   prefs.putString("ssid", ssid); prefs.putString("wpass", wifiPass);
+  prefs.remove("gw");
   json("{\"ok\":true}");
   joinNow = true;
 }
@@ -581,30 +620,77 @@ static void startAp() {
   WiFi.setSleep(false);
   dns.start(53, "*", WiFi.softAPIP());
 }
+// Look around and join the strongest access point of our network that has not been tried yet. (The radio's own
+// choice by signal does not do: it was seen to take one of -91 dBm with one of -70 next to it.)
+static uint8_t tried[6][6]; static int triedN = 0;
+static bool joinStrongest() {
+  const int found = WiFi.scanNetworks(false, false, false, 150);
+  int best = -1;
+  for (int i = 0; i < found; i++) {
+    if (WiFi.SSID(i) != ssid || (best >= 0 && WiFi.RSSI(i) <= WiFi.RSSI(best))) continue;
+    bool seen = false;
+    for (int k = 0; k < triedN; k++) seen = seen || !memcmp(tried[k], WiFi.BSSID(i), 6);
+    if (!seen) best = i;
+  }
+  uint8_t to[6]; int channel = 0;
+  if (best >= 0) { memcpy(to, WiFi.BSSID(best), 6); channel = WiFi.channel(best); }
+  WiFi.scanDelete();
+  if (best < 0) return false;
+  if (joined()) { WiFi.disconnect(); delay(100); }
+  WiFi.begin(ssid.c_str(), wifiPass.c_str(), channel, to);
+  lostSince = millis();
+  return true;
+}
 static void join() {
+  triedN = 0;
   WiFi.mode(apOn ? WIFI_AP_STA : WIFI_STA);
   WiFi.setHostname(HOST);
   WiFi.setSleep(false);              // the page answers at once
-  WiFi.begin(ssid.c_str(), wifiPass.c_str());
+  if (!joinStrongest()) WiFi.begin(ssid.c_str(), wifiPass.c_str());
   lostSince = millis();
+}
+// Two routers in one house can send out the same network name and yet be two networks. Then the drive
+// would get another address now and then, and seem to be gone. So it remembers its network by the router's
+// address and, when it lands on the other one, looks for an access point it has not tried yet.
+static bool wrongNetwork() {
+  const uint32_t gw = WiFi.gatewayIP(), home = prefs.getUInt("gw", 0);
+  if (!home) prefs.putUInt("gw", gw);
+  if (!home || gw == home) { triedN = 0; return false; }
+  if (triedN >= 6) return false;                  // it is not there (any more): this one will do
+  memcpy(tried[triedN++], WiFi.BSSID(), 6);
+  if (joinStrongest()) return true;
+  triedN = 6;
+  return false;
 }
 static void wifiLoop() {
   static bool was = false;
   const uint32_t now = millis();
-  if (joinNow) { joinNow = false; wifiError = 0; delay(300); WiFi.disconnect(); was = false; join(); }
+  if (joinNow) { joinNow = false; wifiError = 0; delay(300); WiFi.disconnect(); was = false; join(); return; }   // "now" is seconds old after the look around
   if (apOn) dns.processNextRequest();
   if (!ssid.length()) return;
   const bool is = joined();
   static uint32_t awake = 0;        // the radio's sleep comes back with a new mode or network
   if (now - awake > 2000) { awake = now; wifi_ps_type_t ps; if (esp_wifi_get_ps(&ps) == ESP_OK && ps != WIFI_PS_NONE) esp_wifi_set_ps(WIFI_PS_NONE);
     int8_t q; if (esp_wifi_get_max_tx_power(&q) == ESP_OK && abs(q - txPower) > 3) esp_wifi_set_max_tx_power(txPower); }
+  if (is && !was && !scanning && wrongNetwork()) return;
   if (is && !was) { wifiError = 0; MDNS.end(); if (MDNS.begin(HOST)) MDNS.addService("http", "tcp", 80); apSince = now; }
   if (!is && was) lostSince = now;
   was = is;
   if (is && apOn && now - apSince > 60000) { dns.stop(); WiFi.softAPdisconnect(true); WiFi.mode(WIFI_STA); apOn = false; }
   if (!is && !apOn && now - lostSince > 20000) startAp();
   // Try again, but seldom while our own network is on: every try takes the radio away from it.
-  if (!is && !scanning && dropAt && now - dropAt > (apOn ? 30000u : 2000u)) { dropAt = now; esp_wifi_connect(); }
+  if (!is && !scanning && dropAt && now - dropAt > (apOn ? 30000u : 2000u)) {
+    dropAt = now;
+    // The strongest access point may be one that turns us away, so from here on any will do.
+    wifi_config_t c;
+    if (esp_wifi_get_config(WIFI_IF_STA, &c) == ESP_OK) {
+      c.sta.bssid_set = false; c.sta.channel = 0;
+      c.sta.scan_method = c.sta.scan_method == WIFI_FAST_SCAN ? WIFI_ALL_CHANNEL_SCAN : WIFI_FAST_SCAN;
+      c.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+      esp_wifi_set_config(WIFI_IF_STA, &c);
+    }
+    esp_wifi_connect();
+  }
 }
 // After a restart: the disk of last time, from the NAS.
 static void lastDisk() {
@@ -612,9 +698,15 @@ static void lastDisk() {
   const String last = prefs.isKey("last") ? prefs.getString("last") : String();
   if (!last.length() || !nasOn) triedLast = true; else ask(Job::LOAD, last, false);
 }
+static void usbReport() {          // the port takes 64 bytes at a time
+  const String o = statusJson() + "\n";
+  const uint32_t t = millis();
+  for (size_t i = 0; i < o.length() && millis() - t < 1000; delay(1)) { Locked l; i += tud_cdc_n_write(0, o.c_str() + i, o.length() - i); tud_cdc_n_write_flush(0); }
+}
 static void netTask(void *) {
   for (;;) {
     if (wantFlash) toBootloader();
+    if (wantReport) { wantReport = false; usbReport(); }
     uint32_t t = millis();
     auto timed = [&](int i) { const uint32_t n = millis(); if (n - t > slowest[i]) slowest[i] = n - t; t = n; };
     wifiLoop(); timed(0);
@@ -628,6 +720,7 @@ static void netTask(void *) {
 void setup() {
   driveLock = xSemaphoreCreateMutex();
   readSettings();
+  kept.begin();
   for (auto &d : disk) d = (uint8_t *)ps_malloc(GwDrive::ADF_SIZE);
   arena = (uint8_t *)ps_malloc(ARENA);
   const bool memory = disk[0] && disk[1] && arena;
@@ -647,11 +740,14 @@ void setup() {
   WiFi.setAutoReconnect(false);      // wifiLoop does it
   WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t i) {
     const uint8_t r = i.wifi_sta_disconnected.reason;
-    dropAt = millis() | 1;
+    dropAt = millis() | 1; lastReason = r; drops++;
     if (r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || r == WIFI_REASON_HANDSHAKE_TIMEOUT || r == WIFI_REASON_AUTH_FAIL) wifiError = 1;
     else if (r == WIFI_REASON_NO_AP_FOUND) wifiError = 2;
   }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
-  if (ssid.length()) join(); else startAp();
+  if (ssid.length()) {
+    WiFi.mode(WIFI_STA);             // the web server below needs the network code running, or the board crashes
+    joinNow = true;                  // wifiLoop looks around first: that takes 2 s
+  } else startAp();
   triedLast = !memory;
   if (memory) routes();
   else { web.onNotFound([] { web.send(500, "text/plain", "no PSRAM on this board"); }); web.begin(); }

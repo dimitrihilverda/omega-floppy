@@ -17,16 +17,16 @@ public:
     static const char ask[] = "<?xml version=\"1.0\"?><propfind xmlns=\"DAV:\"><prop><resourcetype/><getcontentlength/></prop></propfind>";
     const std::string full = fullPath(s, path);
     Propfind reader(full, found);
-    open(s, full + (full.back() == '/' ? "" : "/"));
-    http.addHeader("Depth", "1");
-    http.addHeader("Content-Type", "application/xml");
-    const int code = http.sendRequest("PROPFIND", (uint8_t *)ask, sizeof ask - 1);
+    const int code = request(s, full + (full.back() == '/' ? "" : "/"), [&] {
+      http.addHeader("Depth", "1");
+      http.addHeader("Content-Type", "application/xml");
+      return http.sendRequest("PROPFIND", (uint8_t *)ask, sizeof ask - 1);
+    });
     return finish(code, 207, [&](const uint8_t *d, size_t n) { reader.feed((const char *)d, n); return true; });
   }
   // size: what the file must be, or 0 for any
   bool get(const NasServer &s, const String &path, uint32_t size, Data data) {
-    open(s, fullPath(s, path));
-    const int code = http.GET();
+    const int code = request(s, fullPath(s, path), [&] { return http.GET(); });
     if (code == 200 && size && http.getSize() >= 0 && (uint32_t)http.getSize() != size) { drop(); error = "wrong size"; return false; }
     return finish(code, 200, data);
   }
@@ -34,7 +34,7 @@ public:
 
 private:
   WiFiClient plain; WiFiClientSecure secure; HTTPClient http;
-  String server; bool inUse = false; uint32_t lastUse = 0;
+  String server; bool inUse = false, kept = false; uint32_t lastUse = 0;
 
   struct Sink : Stream {                                           // what HTTPClient writes the body to
     Data &data; bool stopped = false;
@@ -54,6 +54,7 @@ private:
   void open(const NasServer &s, const std::string &path) {
     const String now = s.host + ':' + s.port + (s.https ? 's' : 'p') + s.user;
     if (now != server) { drop(); server = now; }
+    kept = inUse;
     secure.setInsecure();                                          // a NAS at home seldom has a certificate to check
     secure.setHandshakeTimeout(10);
     http.setReuse(true);                                           // the next file goes over the same connection
@@ -62,6 +63,14 @@ private:
     http.begin(s.https ? secure : plain, s.host, s.port, percentEncode(path).c_str(), s.https);
     if (s.user.length()) http.setAuthorization(s.user.c_str(), s.pass.c_str());
     inUse = true; error = "";
+  }
+  // The server may have closed a connection that was kept open; that only shows when it is used. Then once more, on a new one.
+  int request(const NasServer &s, const std::string &path, std::function<int()> send) {
+    open(s, path);
+    const bool reused = kept;
+    int code = send();
+    if (code < 0 && code != HTTPC_ERROR_READ_TIMEOUT && reused) { drop(); open(s, path); code = send(); }
+    return code;
   }
   bool finish(int code, int wanted, Data data) {
     bool ok = false;

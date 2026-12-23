@@ -22,8 +22,19 @@ button,input,select{font:inherit;color:inherit}
 .lbl{color:var(--dim);font-size:var(--fs-s);text-transform:uppercase;letter-spacing:.06em;margin:var(--g2) 0 var(--g1)}
 .hd{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:var(--g2);padding:var(--g1) var(--g2);min-height:56px;background:var(--bar);border-bottom:1px solid var(--line)}
 .logo{height:28px;width:auto;flex:none;color:var(--accent)}
+.hd>div{min-width:0}
+.hd b,.hd small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:480px){.hd{gap:10px}.logo{height:22px}}
 .hd b{font-size:var(--fs-l);font-weight:600;display:block}
 .hd small{display:block;font-size:var(--fs-s);color:var(--dim)}
+.sig{margin-left:auto;display:flex;flex-direction:column;align-items:center;font-size:10px;color:var(--dim);white-space:nowrap;flex:none}
+.sig:empty{display:none}
+.sig .bars{display:flex;align-items:flex-end;gap:2px;height:16px}
+.sig i{width:4px;border-radius:1px;background:var(--line)}
+.sig i.on{background:var(--ok)}
+.sig.mid i.on{background:var(--warn)}
+.sig.low i.on{background:var(--danger)}
+.sig:not(:empty)+.dot{margin-left:0}
 .hd .dot{width:10px;height:10px;border-radius:50%;background:var(--warn);margin-left:auto;flex:none}
 .hd .dot.on{background:var(--ok)}
 .layout{display:flex;min-height:calc(100vh - 56px)}
@@ -140,7 +151,7 @@ main{flex:1;min-width:0;padding:var(--g2);padding-bottom:180px;max-width:1100px}
 .hidden{display:none!important}
 </style></head>
 <body>
-<header class="hd"><svg class="logo" viewBox="0 0 300 74" role="img" aria-label="OMEGAWARE"><path fill-rule="evenodd" fill="currentColor" d="M 19 0 L 19 1 L 16 1 L 16 2 L 13 2 L 13 3 L 12 3 L 12 4 L 10 4 L 10 5 L 9 5 L 9 6 L 8 6 L 8 7 L 7 7 L 7 8 L 6 8 L 6 9 L 5 9 L 5 10 L 4 10 L 4 12 L 3 12 L 3 13 L 2 13 L 2 16 L 1 16 L 1 19 L 0 19 L 0 29 L 1 29 L 1 32 L 2 32 L 2 35 L 3 35 L 3 36 L 4 36 L 4 38 L 5 38 L 5 39 L 6 39 L 6 40 L 7 40 L 7 41 L 8 41 L 8 42 L 9 42 L 9 43 L 10 43 L 10 44 L 12 44 L 12 45 L 14 45 L 14 46 L 16 46 L 16 47 L 20 47 L 20 48 L 28 48 L 28 47 L 32 47 L 32 46 L 34 46 L 34 45 L 36 45 L 36 44 L 38 44 L 38 43 L 39 43 L 39 42 L 40 42 L 40 41 L 41 41 L 41 40 L 42 40 L 42 39 L 43 39 L 43 38 L 44 38 L 44 37 L 45 37 L 45 35 L 46 35 L 46 33 L 47 33 L 47 30 L 48 30 L 48 18 L 47 18 L 47 15 L 46 15 L 46 13 L 45 13 L 45 11 L 44 11 L 44 10 L 43 10 L 43 9 L 42 9 L 42 7 L 41 7 L 41 6 L 39 6 L 39 5 L 38 5 L 38 4 L 37 4 L 37 3 L 35 3 L 35 2 L 32 2 L 32 1 L 29 1 L 29 0 Z M 55 0 L 55 48 L 67 48 L 67 12 L 79 12 L 79 29 L 96 29 L 96 28 L 97 28 L 97 12 L 109 12 L 109 48 L 121 48 L 121 0 Z M 141 0 L 141 12 L 177 12 L 177 0 Z M 191 0 L 191 48 L 240 48 L 240 18 L 216 18 L 216 28 L 215 28 L 215 29 L 216 29 L 216 30 L 228 30 L 228 36 L 203 36 L 203 12 L 240 12 L 240 0 Z M 275 0 L 274 0 L 274 2 L 273 2 L 273 4 L 272 4 L 272 5 L 271 5 L 271 7 L 270 7 L 270 9 L 269 9 L 269 11 L 268 11 L 268 13 L 267 13 L 267 15 L 266 15 L 266 17 L 265 17 L 265 19 L 264 19 L 264 21 L 263 21 L 263 22 L 262 22 L 262 24 L 261 24 L 261 26 L 260 26 L 260 28 L 259 28 L 259 30 L 258 30 L 258 32 L 257 32 L 257 34 L 256 34 L 256 36 L 255 36 L 255 38 L 254 38 L 254 40 L 253 40 L 253 41 L 252 41 L 252 43 L 251 43 L 251 45 L 250 45 L 250 48 L 284 48 L 284 47 L 283 47 L 283 45 L 282 45 L 282 43 L 281 43 L 281 41 L 280 41 L 280 39 L 279 39 L 279 37 L 278 37 L 278 36 L 269 36 L 269 32 L 270 32 L 270 30 L 271 30 L 271 28 L 272 28 L 272 26 L 273 26 L 273 24 L 276 24 L 276 26 L 277 26 L 277 28 L 278 28 L 278 30 L 279 30 L 279 32 L 280 32 L 280 34 L 281 34 L 281 36 L 282 36 L 282 38 L 283 38 L 283 39 L 284 39 L 284 41 L 285 41 L 285 43 L 286 43 L 286 45 L 287 45 L 287 47 L 288 47 L 288 48 L 300 48 L 300 47 L 299 47 L 299 45 L 298 45 L 298 43 L 297 43 L 297 41 L 296 41 L 296 39 L 295 39 L 295 37 L 294 37 L 294 36 L 293 36 L 293 34 L 292 34 L 292 32 L 291 32 L 291 30 L 290 30 L 290 28 L 289 28 L 289 26 L 288 26 L 288 24 L 287 24 L 287 22 L 286 22 L 286 21 L 285 21 L 285 19 L 284 19 L 284 17 L 283 17 L 283 15 L 282 15 L 282 13 L 281 13 L 281 11 L 280 11 L 280 9 L 279 9 L 279 8 L 278 8 L 278 6 L 277 6 L 277 4 L 276 4 L 276 2 L 275 2 Z M 21 12 L 27 12 L 27 13 L 30 13 L 30 14 L 31 14 L 31 15 L 33 15 L 33 17 L 34 17 L 34 18 L 35 18 L 35 20 L 36 20 L 36 28 L 35 28 L 35 30 L 34 30 L 34 31 L 33 31 L 33 32 L 32 32 L 32 33 L 31 33 L 31 34 L 30 34 L 30 35 L 27 35 L 27 36 L 21 36 L 21 35 L 19 35 L 19 34 L 17 34 L 17 33 L 16 33 L 16 32 L 15 32 L 15 31 L 14 31 L 14 29 L 13 29 L 13 27 L 12 27 L 12 21 L 13 21 L 13 18 L 14 18 L 14 17 L 15 17 L 15 16 L 16 16 L 16 15 L 17 15 L 17 14 L 18 14 L 18 13 L 21 13 Z M 141 18 L 141 30 L 143 30 L 143 29 L 147 29 L 147 30 L 150 30 L 150 28 L 154 28 L 154 30 L 155 30 L 155 29 L 156 29 L 156 28 L 157 28 L 157 26 L 158 26 L 158 25 L 155 25 L 155 26 L 152 26 L 152 23 L 150 23 L 150 19 L 156 19 L 156 18 Z M 159 18 L 159 24 L 161 24 L 161 22 L 164 22 L 164 25 L 163 25 L 163 27 L 165 27 L 165 24 L 168 24 L 168 25 L 169 25 L 169 26 L 171 26 L 171 25 L 176 25 L 176 28 L 173 28 L 173 29 L 172 29 L 172 30 L 177 30 L 177 22 L 175 22 L 175 19 L 177 19 L 177 18 L 166 18 L 166 21 L 162 21 L 162 20 L 161 20 L 161 18 Z M 168 19 L 171 19 L 171 22 L 168 22 Z M 142 22 L 145 22 L 145 25 L 142 25 Z M 141 36 L 141 47 L 142 47 L 142 48 L 177 48 L 177 36 Z M 194 57 L 194 58 L 193 58 L 193 60 L 192 60 L 192 61 L 191 61 L 191 62 L 190 62 L 190 63 L 187 63 L 187 58 L 186 58 L 186 59 L 185 59 L 185 60 L 184 60 L 184 62 L 183 62 L 183 63 L 182 63 L 182 64 L 179 64 L 179 58 L 173 58 L 173 74 L 177 74 L 177 71 L 178 71 L 178 70 L 181 70 L 181 73 L 184 73 L 184 72 L 185 72 L 185 71 L 186 71 L 186 70 L 187 70 L 187 69 L 188 69 L 188 67 L 189 67 L 189 66 L 191 66 L 191 64 L 192 64 L 192 63 L 193 63 L 193 62 L 194 62 L 194 61 L 195 61 L 195 60 L 196 60 L 196 59 L 197 59 L 197 57 Z M 211 60 L 211 62 L 209 62 L 209 64 L 208 64 L 208 65 L 207 65 L 207 66 L 206 66 L 206 67 L 205 67 L 205 68 L 204 68 L 204 69 L 203 69 L 203 71 L 202 71 L 202 72 L 201 72 L 201 74 L 213 74 L 213 60 Z M 229 60 L 229 61 L 228 61 L 228 63 L 227 63 L 227 65 L 226 65 L 226 68 L 225 68 L 225 70 L 224 70 L 224 74 L 233 74 L 233 71 L 234 71 L 234 68 L 235 68 L 235 67 L 236 67 L 236 66 L 237 66 L 237 63 L 236 63 L 236 61 L 234 61 L 234 60 Z M 250 60 L 250 61 L 249 61 L 249 62 L 248 62 L 248 65 L 247 65 L 247 67 L 246 67 L 246 69 L 245 69 L 245 72 L 244 72 L 244 73 L 252 73 L 252 72 L 251 72 L 251 68 L 254 68 L 254 66 L 253 66 L 253 63 L 254 63 L 254 62 L 257 62 L 257 61 L 255 61 L 255 60 Z"/></svg><div><b id="dev">OMEGA-Floppy</b><small id="stat"></small></div><span class="dot" id="dot"></span></header>
+<header class="hd"><svg class="logo" viewBox="0 0 300 74" role="img" aria-label="OMEGAWARE"><path fill-rule="evenodd" fill="currentColor" d="M 19 0 L 19 1 L 16 1 L 16 2 L 13 2 L 13 3 L 12 3 L 12 4 L 10 4 L 10 5 L 9 5 L 9 6 L 8 6 L 8 7 L 7 7 L 7 8 L 6 8 L 6 9 L 5 9 L 5 10 L 4 10 L 4 12 L 3 12 L 3 13 L 2 13 L 2 16 L 1 16 L 1 19 L 0 19 L 0 29 L 1 29 L 1 32 L 2 32 L 2 35 L 3 35 L 3 36 L 4 36 L 4 38 L 5 38 L 5 39 L 6 39 L 6 40 L 7 40 L 7 41 L 8 41 L 8 42 L 9 42 L 9 43 L 10 43 L 10 44 L 12 44 L 12 45 L 14 45 L 14 46 L 16 46 L 16 47 L 20 47 L 20 48 L 28 48 L 28 47 L 32 47 L 32 46 L 34 46 L 34 45 L 36 45 L 36 44 L 38 44 L 38 43 L 39 43 L 39 42 L 40 42 L 40 41 L 41 41 L 41 40 L 42 40 L 42 39 L 43 39 L 43 38 L 44 38 L 44 37 L 45 37 L 45 35 L 46 35 L 46 33 L 47 33 L 47 30 L 48 30 L 48 18 L 47 18 L 47 15 L 46 15 L 46 13 L 45 13 L 45 11 L 44 11 L 44 10 L 43 10 L 43 9 L 42 9 L 42 7 L 41 7 L 41 6 L 39 6 L 39 5 L 38 5 L 38 4 L 37 4 L 37 3 L 35 3 L 35 2 L 32 2 L 32 1 L 29 1 L 29 0 Z M 55 0 L 55 48 L 67 48 L 67 12 L 79 12 L 79 29 L 96 29 L 96 28 L 97 28 L 97 12 L 109 12 L 109 48 L 121 48 L 121 0 Z M 141 0 L 141 12 L 177 12 L 177 0 Z M 191 0 L 191 48 L 240 48 L 240 18 L 216 18 L 216 28 L 215 28 L 215 29 L 216 29 L 216 30 L 228 30 L 228 36 L 203 36 L 203 12 L 240 12 L 240 0 Z M 275 0 L 274 0 L 274 2 L 273 2 L 273 4 L 272 4 L 272 5 L 271 5 L 271 7 L 270 7 L 270 9 L 269 9 L 269 11 L 268 11 L 268 13 L 267 13 L 267 15 L 266 15 L 266 17 L 265 17 L 265 19 L 264 19 L 264 21 L 263 21 L 263 22 L 262 22 L 262 24 L 261 24 L 261 26 L 260 26 L 260 28 L 259 28 L 259 30 L 258 30 L 258 32 L 257 32 L 257 34 L 256 34 L 256 36 L 255 36 L 255 38 L 254 38 L 254 40 L 253 40 L 253 41 L 252 41 L 252 43 L 251 43 L 251 45 L 250 45 L 250 48 L 284 48 L 284 47 L 283 47 L 283 45 L 282 45 L 282 43 L 281 43 L 281 41 L 280 41 L 280 39 L 279 39 L 279 37 L 278 37 L 278 36 L 269 36 L 269 32 L 270 32 L 270 30 L 271 30 L 271 28 L 272 28 L 272 26 L 273 26 L 273 24 L 276 24 L 276 26 L 277 26 L 277 28 L 278 28 L 278 30 L 279 30 L 279 32 L 280 32 L 280 34 L 281 34 L 281 36 L 282 36 L 282 38 L 283 38 L 283 39 L 284 39 L 284 41 L 285 41 L 285 43 L 286 43 L 286 45 L 287 45 L 287 47 L 288 47 L 288 48 L 300 48 L 300 47 L 299 47 L 299 45 L 298 45 L 298 43 L 297 43 L 297 41 L 296 41 L 296 39 L 295 39 L 295 37 L 294 37 L 294 36 L 293 36 L 293 34 L 292 34 L 292 32 L 291 32 L 291 30 L 290 30 L 290 28 L 289 28 L 289 26 L 288 26 L 288 24 L 287 24 L 287 22 L 286 22 L 286 21 L 285 21 L 285 19 L 284 19 L 284 17 L 283 17 L 283 15 L 282 15 L 282 13 L 281 13 L 281 11 L 280 11 L 280 9 L 279 9 L 279 8 L 278 8 L 278 6 L 277 6 L 277 4 L 276 4 L 276 2 L 275 2 Z M 21 12 L 27 12 L 27 13 L 30 13 L 30 14 L 31 14 L 31 15 L 33 15 L 33 17 L 34 17 L 34 18 L 35 18 L 35 20 L 36 20 L 36 28 L 35 28 L 35 30 L 34 30 L 34 31 L 33 31 L 33 32 L 32 32 L 32 33 L 31 33 L 31 34 L 30 34 L 30 35 L 27 35 L 27 36 L 21 36 L 21 35 L 19 35 L 19 34 L 17 34 L 17 33 L 16 33 L 16 32 L 15 32 L 15 31 L 14 31 L 14 29 L 13 29 L 13 27 L 12 27 L 12 21 L 13 21 L 13 18 L 14 18 L 14 17 L 15 17 L 15 16 L 16 16 L 16 15 L 17 15 L 17 14 L 18 14 L 18 13 L 21 13 Z M 141 18 L 141 30 L 143 30 L 143 29 L 147 29 L 147 30 L 150 30 L 150 28 L 154 28 L 154 30 L 155 30 L 155 29 L 156 29 L 156 28 L 157 28 L 157 26 L 158 26 L 158 25 L 155 25 L 155 26 L 152 26 L 152 23 L 150 23 L 150 19 L 156 19 L 156 18 Z M 159 18 L 159 24 L 161 24 L 161 22 L 164 22 L 164 25 L 163 25 L 163 27 L 165 27 L 165 24 L 168 24 L 168 25 L 169 25 L 169 26 L 171 26 L 171 25 L 176 25 L 176 28 L 173 28 L 173 29 L 172 29 L 172 30 L 177 30 L 177 22 L 175 22 L 175 19 L 177 19 L 177 18 L 166 18 L 166 21 L 162 21 L 162 20 L 161 20 L 161 18 Z M 168 19 L 171 19 L 171 22 L 168 22 Z M 142 22 L 145 22 L 145 25 L 142 25 Z M 141 36 L 141 47 L 142 47 L 142 48 L 177 48 L 177 36 Z M 194 57 L 194 58 L 193 58 L 193 60 L 192 60 L 192 61 L 191 61 L 191 62 L 190 62 L 190 63 L 187 63 L 187 58 L 186 58 L 186 59 L 185 59 L 185 60 L 184 60 L 184 62 L 183 62 L 183 63 L 182 63 L 182 64 L 179 64 L 179 58 L 173 58 L 173 74 L 177 74 L 177 71 L 178 71 L 178 70 L 181 70 L 181 73 L 184 73 L 184 72 L 185 72 L 185 71 L 186 71 L 186 70 L 187 70 L 187 69 L 188 69 L 188 67 L 189 67 L 189 66 L 191 66 L 191 64 L 192 64 L 192 63 L 193 63 L 193 62 L 194 62 L 194 61 L 195 61 L 195 60 L 196 60 L 196 59 L 197 59 L 197 57 Z M 211 60 L 211 62 L 209 62 L 209 64 L 208 64 L 208 65 L 207 65 L 207 66 L 206 66 L 206 67 L 205 67 L 205 68 L 204 68 L 204 69 L 203 69 L 203 71 L 202 71 L 202 72 L 201 72 L 201 74 L 213 74 L 213 60 Z M 229 60 L 229 61 L 228 61 L 228 63 L 227 63 L 227 65 L 226 65 L 226 68 L 225 68 L 225 70 L 224 70 L 224 74 L 233 74 L 233 71 L 234 71 L 234 68 L 235 68 L 235 67 L 236 67 L 236 66 L 237 66 L 237 63 L 236 63 L 236 61 L 234 61 L 234 60 Z M 250 60 L 250 61 L 249 61 L 249 62 L 248 62 L 248 65 L 247 65 L 247 67 L 246 67 L 246 69 L 245 69 L 245 72 L 244 72 L 244 73 L 252 73 L 252 72 L 251 72 L 251 68 L 254 68 L 254 66 L 253 66 L 253 63 L 254 63 L 254 62 L 257 62 L 257 61 L 255 61 L 255 60 Z"/></svg><div><b id="dev">OMEGA-Floppy</b><small id="stat"></small></div><span class="sig" id="sig"></span><span class="dot" id="dot"></span></header>
 <div class="layout"><nav class="rail" id="rail"></nav><main id="view"></main></div>
 <div class="strip" id="strip"></div>
 <nav class="tabbar" id="tabbar"></nav>
@@ -174,6 +185,7 @@ var AppLogic = (function () {
       wifi_password: 'The Wi-Fi password is wrong', wifi_not_found: 'Network {0} not found', show_pw: 'Show the password', pw_wrong_s: 'The saved password of {0} is not right. Type it again.',
       testdisk: 'Test disk', testdisk_s: 'Start an item on TheA1200: all green means every track is read', speed: 'Loading speed', speed_s: 'Slower leaves the emulator more room for music', none_found: 'No networks found (2.4 GHz only)',
       wifi_saved: 'Saved. Go back to {0} yourself, then open http://omega-floppy.local',
+      dot_s: 'Green: the page has contact with the drive',
       stored: 'Stored', kept_stick: 'kept on the stick', not_kept: 'not kept: no stick', keeping: 'being kept on the stick',
       off: 'off', df0_on: 'DF0 on', df0_on_s: 'Off: OMEGA-Floppy is DF1 only, next to a real DF0 (reset the Amiga after a change)', df1_on: 'DF1 on', df1_on_s: 'A second drive for the Amiga (reset the Amiga after a change)',
       no_stick: 'No stick in the OMEGA-Floppy.', games_n: '{0} games on the stick', search: 'Search',
@@ -208,6 +220,7 @@ var AppLogic = (function () {
       wifi_password: 'Het wifi-wachtwoord klopt niet', wifi_not_found: 'Netwerk {0} niet gevonden', show_pw: 'Wachtwoord tonen', pw_wrong_s: 'Het bewaarde wachtwoord van {0} klopt niet. Vul het opnieuw in.',
       testdisk: 'Testdisk', testdisk_s: 'Start een item op TheA1200: helemaal groen betekent dat elke track gelezen is', speed: 'Laadsnelheid', speed_s: 'Langzamer geeft de emulator meer ruimte voor muziek', none_found: 'Geen netwerken gevonden (alleen 2,4 GHz)',
       wifi_saved: 'Opgeslagen. Ga zelf terug naar {0} en open http://omega-floppy.local',
+      dot_s: 'Groen: de pagina heeft contact met de drive',
       stored: 'Opgeslagen', kept_stick: 'bewaard op de stick', not_kept: 'niet bewaard: geen stick', keeping: 'wordt op de stick bewaard',
       off: 'uit', df0_on: 'DF0 aan', df0_on_s: 'Uit: OMEGA-Floppy is alleen DF1, naast een echte DF0 (reset de Amiga na een wijziging)', df1_on: 'DF1 aan', df1_on_s: 'Een tweede drive voor de Amiga (reset de Amiga na een wijziging)',
       no_stick: 'Geen stick in de OMEGA-Floppy.', games_n: '{0} games op de stick', search: 'Zoeken',
@@ -717,6 +730,13 @@ var UI = (function () {
     if (s.wifi_error) parts = [ui.t('wifi_' + s.wifi_error, s.ssid)];
     $('stat').textContent = parts.filter(Boolean).join(' · ');
     $('dot').className = 'dot' + (s.ip ? ' on' : '');
+    $('dot').title = ui.t('dot_s');
+    // the Wi-Fi signal as the drive receives it: 1 to 4 bars
+    var n = !s.rssi ? 0 : s.rssi >= -60 ? 4 : s.rssi >= -67 ? 3 : s.rssi >= -75 ? 2 : 1;
+    $('sig').className = 'sig' + (n === 2 ? ' mid' : n === 1 ? ' low' : '');
+    $('sig').title = n ? 'Wi-Fi ' + s.rssi + ' dBm' : '';
+    $('sig').innerHTML = n ? '<span class="bars">' + [5, 9, 12, 16].map(function (h, k) {
+      return '<i style="height:' + h + 'px"' + (k < n ? ' class="on"' : '') + '></i>'; }).join('') + '</span>' + s.rssi + ' dBm' : '';
   }
 
   // Every drive this device reaches (OMEGA-Floppy: DF0 and DF1), small, at the bottom of every tab.
@@ -1269,7 +1289,7 @@ var UI = (function () {
 })(UI);
 // WebDAV: browse the NAS. A big folder gets a letter bar and a search; each game
 // folder in view shows its disks (fetched one folder at a time, only for the rows in view) and DF0 / DF0+DF1 to load
-// it straight away. Lists are kept in the page for the session (and in the OMEGA-Floppy for 5 minutes); Refresh asks the
+// it straight away. Lists are kept in the page for the session (the main one in the drive too, so it is there at once); Refresh asks the
 // NAS again. A folder with a cover and notes shows them; for a disk: load it into a drive, or keep it on the stick.
 (function (ui) {
   'use strict';
@@ -1285,7 +1305,20 @@ var UI = (function () {
 
   function list(p, fresh) {
     if (!fresh && lists[p]) return Promise.resolve(lists[p]);
-    return ui.api('/api/dav/list?' + ui.q(fresh ? { path: p, fresh: 1 } : { path: p })).then(function (l) { lists[p] = l; return l; });
+    return ui.api('/api/dav/list?' + ui.q(fresh ? { path: p, fresh: 1 } : { path: p })).then(function (l) {
+      lists[p] = l;
+      if (l.cached) setTimeout(function () { renew(p, l); }, 15000);
+      return l;
+    });
+  }
+  // A list from the drive's own memory: look later whether the NAS has something new, without disturbing a load.
+  function renew(p, old) {
+    if (lists[p] !== old) return;
+    if (ui.status && ui.status.loading) { setTimeout(function () { renew(p, old); }, 5000); return; }
+    list(p, true).then(function (l) {
+      var same = l.dirs.join('/') === old.dirs.join('/') && l.files.length === old.files.length;
+      if (!same && ui.tab === 'webdav' && path === p && ui.$('veil').hidden) ui.render();
+    }).catch(function () {});
   }
 
   // Disks of the NAS folder dir into drives (0, 1), one after the other, as one job: the questions first (a disk that

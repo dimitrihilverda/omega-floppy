@@ -46,6 +46,7 @@ already runs OMEGA-Floppy. Unplug it and plug it in again after flashing.
 - **NAS:** open the page, go to **More > WebDAV**, fill in the address, folder, user name and password, and save.
   One folder per game works best; a `.jpg` or `.png` in that folder (up to 160 KB) is shown as its cover.
   Your games are then on the **WebDAV** tab: tap a letter from A to Z, search, or mark favourites with the star.
+  The drive keeps the list of the main folder, so it opens at once; new games show up after some seconds, or press **Refresh**.
 - **Upload:** on the **Drives** tab, pick an `.adf` on your phone or computer.
 
 ### 4. Prepare the USB stick
@@ -98,6 +99,7 @@ Your settings stay. The drive restarts, so do this between games.
 | Not sure if it is the drive or the game | Press **Test disk** on the Drives tab and start an item. The screen turns green from the top; all green means that every track was read correctly, red marks an error |
 | The NAS shows nothing | Check the folder and password under More > WebDAV; saving also tests the connection. The board trusts any HTTPS certificate |
 | The page says that the Wi-Fi password is wrong | Type it again under More > Home Wi-Fi, or at http://192.168.4.1/wifi on the `OMEGA-Floppy` network |
+| The drive is gone from its address now and then | You may have two routers with the same Wi-Fi name. The drive stays on the network it joined first; save the Wi-Fi again under More > Home Wi-Fi to let it choose anew. Better: give the two networks different names |
 | Forgot which network it is on | If it cannot find your Wi-Fi, the `OMEGA-Floppy` network comes back |
 
 ## Security
@@ -108,11 +110,11 @@ on the board unencrypted, so use a separate, read-only account for it. Do not op
 ## For developers
 
 - `src/gw_drive.h` the emulated drive, without hardware code; `src/main.cpp` USB, Wi-Fi and the web API
-- `src/nas.h`, `src/propfind.h` the WebDAV client; `web/app.html` the web app in the OMEGA house style, `web/wifi.html` the setup page
+- `src/nas.h`, `src/propfind.h` the WebDAV client; `src/list_cache.h` the kept game list; `web/app.html` the web app in the OMEGA house style, `web/wifi.html` the setup page
 - `disk/boot.s` the self-checking test disk
 - `test/propfind_test.cpp` tests the folder reader; `test/host_test.cpp` runs FloppyBridge itself against `gw_drive.h` on a PC; `test/usb_test.py` reads the test disk back from a real board
 - Build: `python -m platformio run` makes `.pio/build/supermini/merged.bin`, to flash at `0x0`. `tools/package.py` makes the release files
-- `GET /status` shows the state and counters; `POST /api/txpower?q=78` sets the Wi-Fi power in quarter dBm
+- `GET /status` shows the state and counters; the same comes over USB when a program sets the port to 4800 baud, also without Wi-Fi; `POST /api/txpower?q=78` sets the Wi-Fi power in quarter dBm
 
 ## Credits
 
