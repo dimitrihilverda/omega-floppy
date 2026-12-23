@@ -1,0 +1,1732 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>OMEGA-Floppy</title>
+<style>
+/* House style tokens. NEO, the default skin; a skin overrides the eleven colours (GET /api/skin). */
+:root{
+  --bg:#081021;--bar:#080C19;--card:#101831;--line:#42598C;--txt:#EFF3FF;--dim:#94A2BD;
+  --accent:#F7B231;--ok:#52D27B;--warn:#F78E31;--ins:#7BD2F7;--danger:#FF6B6B;
+  --bg-img:linear-gradient(160deg,var(--bg) 0%,color-mix(in srgb,var(--card) 60%,var(--bg)) 100%);
+  --font:Inter,system-ui,"Segoe UI",Roboto,sans-serif;
+  --fs-s:12px;--fs-m:14px;--fs-l:18px;
+  --r:10px;--g1:8px;--g2:16px;--hit:48px;
+}
+
+@font-face{font-family:Inter;src:url(/fonts/inter-latin.woff2) format('woff2');font-weight:100 900;font-display:swap}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow-x:hidden}
+body{background:var(--bg);background-image:var(--bg-img);background-attachment:fixed;color:var(--txt);font:var(--fs-m)/1.4 var(--font)}
+button,input,select{font:inherit;color:inherit}
+.dim{color:var(--dim)}
+.lbl{color:var(--dim);font-size:var(--fs-s);text-transform:uppercase;letter-spacing:.06em;margin:var(--g2) 0 var(--g1)}
+.hd{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:var(--g2);padding:var(--g1) var(--g2);min-height:56px;background:var(--bar);border-bottom:1px solid var(--line)}
+.logo{height:28px;width:auto;flex:none;color:var(--accent)}
+.hd b{font-size:var(--fs-l);font-weight:600;display:block}
+.hd small{display:block;font-size:var(--fs-s);color:var(--dim)}
+.hd .dot{width:10px;height:10px;border-radius:50%;background:var(--warn);margin-left:auto;flex:none}
+.hd .dot.on{background:var(--ok)}
+.layout{display:flex;min-height:calc(100vh - 56px)}
+.rail{display:none}
+main{flex:1;min-width:0;padding:var(--g2);padding-bottom:180px;max-width:1100px}
+.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;background:var(--bar);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+.tabbar button,.rail button{background:none;border:0;color:var(--dim);cursor:pointer}
+.tabbar button{flex:1;min-height:var(--hit);padding:6px 0;font-size:var(--fs-s);display:flex;flex-direction:column;align-items:center;gap:2px}
+.tabbar button.on,.rail button.on{color:var(--accent)}
+.tabbar svg,.rail svg{width:22px;height:22px}
+.strip{position:fixed;left:0;right:0;bottom:56px;z-index:5;display:flex;gap:var(--g1);padding:var(--g1);background:var(--bar);border-top:1px solid var(--line)}
+.strip .drv{flex:1;min-width:0;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:4px var(--g1);background:var(--card);font-size:var(--fs-s);cursor:pointer}
+.strip .drv b{color:var(--accent);font-weight:600;margin-right:6px}
+.strip .drv span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.strip .drv.in{border-color:var(--ins)}
+.strip .drv.off{opacity:.55}
+@media (min-width:720px){
+  .tabbar{display:none}
+  .rail{display:flex;flex-direction:column;width:180px;flex:none;background:var(--bar);border-right:1px solid var(--line);padding:var(--g1) 0;position:sticky;top:56px;height:calc(100vh - 56px)}
+  .rail button{display:flex;align-items:center;gap:12px;min-height:var(--hit);padding:0 var(--g2);text-align:left;font-size:var(--fs-m)}
+  .rail button.on{box-shadow:inset 3px 0 var(--accent)}
+  .strip{left:180px;bottom:0}
+  main{padding-bottom:110px}
+}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:var(--g2);margin-bottom:var(--g2)}
+.card.drive{display:flex;align-items:center;gap:var(--g2)}
+.card.drive .cap{font-size:var(--fs-s);color:var(--dim)}
+.card.drive .name{font-size:var(--fs-l);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card.drive.in{border-color:var(--ins)}
+.card.drive .thumb{width:80px;height:64px;flex:none;border-radius:6px;overflow:hidden;background:var(--bar);border:1px solid var(--line);cursor:pointer}
+.card.drive .thumb img{width:100%;height:100%;object-fit:contain;display:block}
+.card.drive .name.link{cursor:pointer;color:var(--txt)}
+.card.drive .name.link:active{color:var(--accent)}
+.card.drive>div{flex:1;min-width:0}
+.btn{min-height:var(--hit);min-width:var(--hit);padding:0 var(--g2);border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--txt);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:var(--g1)}
+.btn:active{background:var(--line)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--bar);font-weight:600}
+.btn.danger{border-color:var(--danger);color:var(--danger)}
+.btn.out{border-color:var(--accent);color:var(--accent)}
+.btn[disabled]{opacity:.45;cursor:default}
+.btns{display:flex;gap:var(--g1);flex-wrap:wrap}
+.btns .btn{flex:1}
+.row{display:flex;align-items:center;gap:var(--g2);min-height:var(--hit);padding:var(--g1) var(--g2);background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin-bottom:var(--g1);cursor:pointer}
+.row>div{flex:1;min-width:0}
+.row .t{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .btns .btn{min-width:var(--hit);padding:0 10px;font-size:var(--fs-s)}
+.row small{display:block;color:var(--dim);font-size:var(--fs-s)}
+.row.set{cursor:default}
+.row .v{color:var(--dim);white-space:nowrap}
+.sw{position:relative;width:48px;height:28px;flex:none;border-radius:14px;background:var(--line);border:0;cursor:pointer}
+.sw::after{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--txt);transition:left .15s}
+.sw.on{background:var(--accent)}
+.sw.on::after{left:23px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:var(--g1)}
+@media (min-width:720px){.grid{grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:var(--g2)}}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;cursor:pointer;padding:0;text-align:left}
+.tile .pic{aspect-ratio:5/4;background:var(--bar);position:relative;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:var(--fs-l);font-weight:600}
+.tile .pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.tile .pic em{position:absolute;left:6px;bottom:6px;font-style:normal;font-size:var(--fs-s);background:var(--ins);color:var(--bar);padding:0 6px;border-radius:6px}
+.tile .tt{display:flex;align-items:center;padding:0 0 0 var(--g1);font-size:var(--fs-m)}
+.tile .tt>div{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:var(--g1) 0}
+.tile .tt small{display:block;color:var(--dim);font-size:var(--fs-s)}
+.tile.in{border-color:var(--ins)}
+.input{width:100%;min-height:var(--hit);padding:0 var(--g2);border:1px solid var(--line);border-radius:8px;background:var(--bar);color:var(--txt)}
+.search{margin-bottom:var(--g2)}
+.prog{display:flex;flex-direction:column;gap:var(--g2)}
+@media (min-width:720px){.prog{flex-direction:row;align-items:flex-start}.prog .cover{width:320px;flex:none}}
+.prog .cover{border-radius:var(--r);overflow:hidden;background:var(--bar);aspect-ratio:5/4;border:1px solid var(--line);width:100%;max-width:360px;align-self:center}
+.prog .cover img{width:100%;height:100%;object-fit:contain;display:block}
+.prog .info{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--g1)}
+.prog h2{margin:0;font-size:var(--fs-l);font-weight:600}
+.where{color:var(--ins);font-size:var(--fs-s)}
+.nfo{white-space:pre-wrap;color:var(--dim);font:var(--fs-s)/1.4 var(--font);margin:0}
+.bar2{display:flex;align-items:center;gap:var(--g1);margin-bottom:var(--g2)}
+.bar2 h2 small{display:block;font-size:var(--fs-s);font-weight:400;color:var(--dim)}
+.bar2 h2 small:empty{display:none}
+.bar2.jobbed{border-radius:var(--r);padding:4px}
+.jobbed{position:relative;overflow:hidden}
+.jobbed>:not(.fill){position:relative}
+.fill{position:absolute;left:0;top:0;bottom:0;width:0;background:color-mix(in srgb,var(--accent) 24%,transparent);transition:width .5s;pointer-events:none}
+.fill.run{background-image:repeating-linear-gradient(-45deg,transparent 0 8px,color-mix(in srgb,var(--accent) 12%,transparent) 8px 16px);background-size:22.63px 22.63px;animation:jobrun 1s linear infinite}
+.fill.wait{opacity:.6}
+.fill.bad{background:color-mix(in srgb,var(--danger) 24%,transparent)}
+@keyframes jobrun{to{background-position:22.63px 0}}
+.jobline{display:flex;align-items:center;min-height:var(--hit);padding:var(--g1) var(--g2);margin-bottom:var(--g2);background:var(--card);border:1px solid var(--line);border-radius:var(--r)}
+.bar2 h2{margin:0;font-size:var(--fs-l);font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent)}
+.crumbs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:var(--g2);font-size:var(--fs-s)}
+.crumbs button{background:none;border:0;color:var(--accent);min-height:32px;padding:0 4px;cursor:pointer}
+.letters{gap:2px}
+.letters button{min-width:40px;min-height:var(--hit);font-size:var(--fs-m);border-radius:8px}
+.letters button.on{background:var(--accent);color:var(--bar);font-weight:600}
+.empty{color:var(--dim);padding:var(--g2) 0}
+.empty .btn{margin-top:var(--g1)}
+.veil{position:fixed;inset:0;z-index:20;background:color-mix(in srgb,var(--bar) 70%,transparent);display:flex;align-items:flex-end;justify-content:center}
+.veil[hidden]{display:none}
+.sheet{width:100%;max-width:520px;background:var(--card);border:1px solid var(--line);border-radius:var(--r) var(--r) 0 0;padding:var(--g2);padding-bottom:calc(var(--g2) + env(safe-area-inset-bottom))}
+@media (min-width:720px){.veil{align-items:center}.sheet{border-radius:var(--r)}}
+.sheet h3{margin:0 0 var(--g1);font-size:var(--fs-l);font-weight:600}
+.sheet p{margin:0 0 var(--g2);color:var(--dim)}
+.sheet .btns{margin-top:var(--g2)}
+.toast{position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:30;background:var(--bar);border:1px solid var(--line);border-radius:8px;padding:var(--g1) var(--g2);display:none;max-width:90vw}
+.toast.on{display:block}
+.toast.bad{border-color:var(--danger)}
+.meter{height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.meter i{display:block;height:100%;background:var(--accent)}
+.star{background:none;border:0;color:var(--dim);font-size:var(--fs-l);min-width:var(--hit);min-height:var(--hit);cursor:pointer;flex:none}
+.star.on{color:var(--accent)}
+.chip{min-height:40px;padding:0 var(--g2);border:1px solid var(--line);border-radius:20px;background:none;color:var(--dim);cursor:pointer}
+.chip.on{border-color:var(--accent);color:var(--accent)}
+.tree{margin:0;padding-left:var(--g2);list-style:none;font-size:var(--fs-s)}
+.tree li{padding:2px 0;color:var(--txt)}
+.tree li small{color:var(--dim);margin-left:var(--g1)}
+.sheet .scroll{max-height:55vh;overflow:auto;margin-bottom:var(--g1)}
+.hidden{display:none!important}
+</style></head>
+<body>
+<header class="hd"><svg class="logo" viewBox="0 0 300 74" role="img" aria-label="OMEGAWARE"><path fill-rule="evenodd" fill="currentColor" d="M 19 0 L 19 1 L 16 1 L 16 2 L 13 2 L 13 3 L 12 3 L 12 4 L 10 4 L 10 5 L 9 5 L 9 6 L 8 6 L 8 7 L 7 7 L 7 8 L 6 8 L 6 9 L 5 9 L 5 10 L 4 10 L 4 12 L 3 12 L 3 13 L 2 13 L 2 16 L 1 16 L 1 19 L 0 19 L 0 29 L 1 29 L 1 32 L 2 32 L 2 35 L 3 35 L 3 36 L 4 36 L 4 38 L 5 38 L 5 39 L 6 39 L 6 40 L 7 40 L 7 41 L 8 41 L 8 42 L 9 42 L 9 43 L 10 43 L 10 44 L 12 44 L 12 45 L 14 45 L 14 46 L 16 46 L 16 47 L 20 47 L 20 48 L 28 48 L 28 47 L 32 47 L 32 46 L 34 46 L 34 45 L 36 45 L 36 44 L 38 44 L 38 43 L 39 43 L 39 42 L 40 42 L 40 41 L 41 41 L 41 40 L 42 40 L 42 39 L 43 39 L 43 38 L 44 38 L 44 37 L 45 37 L 45 35 L 46 35 L 46 33 L 47 33 L 47 30 L 48 30 L 48 18 L 47 18 L 47 15 L 46 15 L 46 13 L 45 13 L 45 11 L 44 11 L 44 10 L 43 10 L 43 9 L 42 9 L 42 7 L 41 7 L 41 6 L 39 6 L 39 5 L 38 5 L 38 4 L 37 4 L 37 3 L 35 3 L 35 2 L 32 2 L 32 1 L 29 1 L 29 0 Z M 55 0 L 55 48 L 67 48 L 67 12 L 79 12 L 79 29 L 96 29 L 96 28 L 97 28 L 97 12 L 109 12 L 109 48 L 121 48 L 121 0 Z M 141 0 L 141 12 L 177 12 L 177 0 Z M 191 0 L 191 48 L 240 48 L 240 18 L 216 18 L 216 28 L 215 28 L 215 29 L 216 29 L 216 30 L 228 30 L 228 36 L 203 36 L 203 12 L 240 12 L 240 0 Z M 275 0 L 274 0 L 274 2 L 273 2 L 273 4 L 272 4 L 272 5 L 271 5 L 271 7 L 270 7 L 270 9 L 269 9 L 269 11 L 268 11 L 268 13 L 267 13 L 267 15 L 266 15 L 266 17 L 265 17 L 265 19 L 264 19 L 264 21 L 263 21 L 263 22 L 262 22 L 262 24 L 261 24 L 261 26 L 260 26 L 260 28 L 259 28 L 259 30 L 258 30 L 258 32 L 257 32 L 257 34 L 256 34 L 256 36 L 255 36 L 255 38 L 254 38 L 254 40 L 253 40 L 253 41 L 252 41 L 252 43 L 251 43 L 251 45 L 250 45 L 250 48 L 284 48 L 284 47 L 283 47 L 283 45 L 282 45 L 282 43 L 281 43 L 281 41 L 280 41 L 280 39 L 279 39 L 279 37 L 278 37 L 278 36 L 269 36 L 269 32 L 270 32 L 270 30 L 271 30 L 271 28 L 272 28 L 272 26 L 273 26 L 273 24 L 276 24 L 276 26 L 277 26 L 277 28 L 278 28 L 278 30 L 279 30 L 279 32 L 280 32 L 280 34 L 281 34 L 281 36 L 282 36 L 282 38 L 283 38 L 283 39 L 284 39 L 284 41 L 285 41 L 285 43 L 286 43 L 286 45 L 287 45 L 287 47 L 288 47 L 288 48 L 300 48 L 300 47 L 299 47 L 299 45 L 298 45 L 298 43 L 297 43 L 297 41 L 296 41 L 296 39 L 295 39 L 295 37 L 294 37 L 294 36 L 293 36 L 293 34 L 292 34 L 292 32 L 291 32 L 291 30 L 290 30 L 290 28 L 289 28 L 289 26 L 288 26 L 288 24 L 287 24 L 287 22 L 286 22 L 286 21 L 285 21 L 285 19 L 284 19 L 284 17 L 283 17 L 283 15 L 282 15 L 282 13 L 281 13 L 281 11 L 280 11 L 280 9 L 279 9 L 279 8 L 278 8 L 278 6 L 277 6 L 277 4 L 276 4 L 276 2 L 275 2 Z M 21 12 L 27 12 L 27 13 L 30 13 L 30 14 L 31 14 L 31 15 L 33 15 L 33 17 L 34 17 L 34 18 L 35 18 L 35 20 L 36 20 L 36 28 L 35 28 L 35 30 L 34 30 L 34 31 L 33 31 L 33 32 L 32 32 L 32 33 L 31 33 L 31 34 L 30 34 L 30 35 L 27 35 L 27 36 L 21 36 L 21 35 L 19 35 L 19 34 L 17 34 L 17 33 L 16 33 L 16 32 L 15 32 L 15 31 L 14 31 L 14 29 L 13 29 L 13 27 L 12 27 L 12 21 L 13 21 L 13 18 L 14 18 L 14 17 L 15 17 L 15 16 L 16 16 L 16 15 L 17 15 L 17 14 L 18 14 L 18 13 L 21 13 Z M 141 18 L 141 30 L 143 30 L 143 29 L 147 29 L 147 30 L 150 30 L 150 28 L 154 28 L 154 30 L 155 30 L 155 29 L 156 29 L 156 28 L 157 28 L 157 26 L 158 26 L 158 25 L 155 25 L 155 26 L 152 26 L 152 23 L 150 23 L 150 19 L 156 19 L 156 18 Z M 159 18 L 159 24 L 161 24 L 161 22 L 164 22 L 164 25 L 163 25 L 163 27 L 165 27 L 165 24 L 168 24 L 168 25 L 169 25 L 169 26 L 171 26 L 171 25 L 176 25 L 176 28 L 173 28 L 173 29 L 172 29 L 172 30 L 177 30 L 177 22 L 175 22 L 175 19 L 177 19 L 177 18 L 166 18 L 166 21 L 162 21 L 162 20 L 161 20 L 161 18 Z M 168 19 L 171 19 L 171 22 L 168 22 Z M 142 22 L 145 22 L 145 25 L 142 25 Z M 141 36 L 141 47 L 142 47 L 142 48 L 177 48 L 177 36 Z M 194 57 L 194 58 L 193 58 L 193 60 L 192 60 L 192 61 L 191 61 L 191 62 L 190 62 L 190 63 L 187 63 L 187 58 L 186 58 L 186 59 L 185 59 L 185 60 L 184 60 L 184 62 L 183 62 L 183 63 L 182 63 L 182 64 L 179 64 L 179 58 L 173 58 L 173 74 L 177 74 L 177 71 L 178 71 L 178 70 L 181 70 L 181 73 L 184 73 L 184 72 L 185 72 L 185 71 L 186 71 L 186 70 L 187 70 L 187 69 L 188 69 L 188 67 L 189 67 L 189 66 L 191 66 L 191 64 L 192 64 L 192 63 L 193 63 L 193 62 L 194 62 L 194 61 L 195 61 L 195 60 L 196 60 L 196 59 L 197 59 L 197 57 Z M 211 60 L 211 62 L 209 62 L 209 64 L 208 64 L 208 65 L 207 65 L 207 66 L 206 66 L 206 67 L 205 67 L 205 68 L 204 68 L 204 69 L 203 69 L 203 71 L 202 71 L 202 72 L 201 72 L 201 74 L 213 74 L 213 60 Z M 229 60 L 229 61 L 228 61 L 228 63 L 227 63 L 227 65 L 226 65 L 226 68 L 225 68 L 225 70 L 224 70 L 224 74 L 233 74 L 233 71 L 234 71 L 234 68 L 235 68 L 235 67 L 236 67 L 236 66 L 237 66 L 237 63 L 236 63 L 236 61 L 234 61 L 234 60 Z M 250 60 L 250 61 L 249 61 L 249 62 L 248 62 L 248 65 L 247 65 L 247 67 L 246 67 L 246 69 L 245 69 L 245 72 L 244 72 L 244 73 L 252 73 L 252 72 L 251 72 L 251 68 L 254 68 L 254 66 L 253 66 L 253 63 L 254 63 L 254 62 L 257 62 L 257 61 L 255 61 L 255 60 Z"/></svg><div><b id="dev">OMEGA-Floppy</b><small id="stat"></small></div><span class="dot" id="dot"></span></header>
+<div class="layout"><nav class="rail" id="rail"></nav><main id="view"></main></div>
+<div class="strip" id="strip"></div>
+<nav class="tabbar" id="tabbar"></nav>
+<div class="veil" id="veil" hidden><div class="sheet" id="sheet"></div></div>
+<div class="toast" id="toast"></div>
+<script>
+// The app's pure logic: no DOM, no fetch.
+var AppLogic = (function () {
+  'use strict';
+
+  var TOKENS = ['bg', 'bar', 'card', 'line', 'txt', 'dim', 'accent', 'ok', 'warn', 'ins', 'danger'];
+  var NEO = { bg: '#081021', bar: '#080C19', card: '#101831', line: '#42598C', txt: '#EFF3FF', dim: '#94A2BD',
+              accent: '#F7B231', ok: '#52D27B', warn: '#F78E31', ins: '#7BD2F7', danger: '#FF6B6B' };
+  // Colour themes, as skins without an atlas.
+  var THEMES = {
+    AMIGA_WB13: { fill: '#0055aa', light: '#ffffff', dark: '#000044', text: '#ffffff', accent: '#ff8800' },
+    AMIGA_WB2: { fill: '#a8a8a8', light: '#ffffff', dark: '#000000', text: '#000000', accent: '#5a6ea0' },
+    PAPER_WHITE: { fill: '#eeeeea', light: '#ffffff', dark: '#787874', text: '#141414', accent: '#285abe' },
+    MIDNIGHT: { fill: '#222630', light: '#485062', dark: '#0c0e14', text: '#dee4f0', accent: '#5aaaff' },
+    PHOSPHOR: { fill: '#08180c', light: '#28c85a', dark: '#040c06', text: '#50ff82', accent: '#50ff82' },
+    OMEGA_DARK: { fill: '#181c31', light: '#3b4570', dark: '#0b0e22', text: '#e9ecf5', accent: '#3fe0e8' }
+  };
+
+  var STRINGS = {
+    en: {
+      tab_drives: 'Drives', tab_games: 'Games', tab_files: 'Files', tab_webdav: 'WebDAV', tab_more: 'More',
+      no_disk: 'No disk', eject: 'Eject', eject_q: 'Eject {0}?', eject_s: 'The disk leaves {0}. What the Amiga wrote stays.',
+      cancel: 'Cancel', load_into: 'Load into…', in_drive: 'in {0}', disk_n_of: 'Disk {0} of {1}',
+      disk_in: 'Disk {0}: in {1}', blank: 'Empty disk', blank_s: 'A new formatted disk in {0}', wp: 'Write protect',
+      wp_s: 'The Amiga cannot write to this disk', amiga_busy: 'Amiga busy', amiga_on: 'Amiga on', amiga_off: 'Amiga off',
+      wifi_password: 'The Wi-Fi password is wrong', wifi_not_found: 'Network {0} not found', show_pw: 'Show the password', pw_wrong_s: 'The saved password of {0} is not right. Type it again.',
+      testdisk: 'Test disk', testdisk_s: 'Start an item on TheA1200: all green means every track is read', speed: 'Loading speed', speed_s: 'Slower leaves the emulator more room for music', none_found: 'No networks found (2.4 GHz only)',
+      wifi_saved: 'Saved. Go back to {0} yourself, then open http://omega-floppy.local',
+      stored: 'Stored', kept_stick: 'kept on the stick', not_kept: 'not kept: no stick', keeping: 'being kept on the stick',
+      off: 'off', df0_on: 'DF0 on', df0_on_s: 'Off: OMEGA-Floppy is DF1 only, next to a real DF0 (reset the Amiga after a change)', df1_on: 'DF1 on', df1_on_s: 'A second drive for the Amiga (reset the Amiga after a change)',
+      no_stick: 'No stick in the OMEGA-Floppy.', games_n: '{0} games on the stick', search: 'Search',
+      notes: 'Notes', manual: 'Manual', back: 'Back', disks_n: '{0} disks', disk_1: '1 disk',
+      upload: 'Upload', new_folder: 'New folder', rename: 'Rename', move: 'Move', delete: 'Delete',
+      delete_q: 'Delete {0}?', delete_s: 'It is gone from the stick for good.', folder_name: 'Folder name',
+      new_name: 'New name', move_to: 'Move to folder', empty_folder: 'Nothing here.', uploaded: 'Uploaded',
+      dav_off: 'WebDAV is not set up.', dav_setup: 'Set up', keep: 'Keep on stick', kept: 'Kept on the stick',
+      loading: 'Loading…', loaded: 'Loaded into {0}', failed: 'Failed: {0}', busy_try: 'Amiga busy, try again',
+      settings: 'Settings', system: 'System', fleet: 'Fleet', wifi: 'Wi-Fi', webdav: 'WebDAV', language: 'Language',
+      skin: 'Skin', skin_s: 'Colours of this OMEGA-Floppy', skin_upload: 'Upload a skin (.gts)', save: 'Save',
+      saved: 'Saved', dav_on: 'WebDAV on', dav_host: 'NAS address', dav_port: 'Port', dav_user: 'User',
+      dav_pass: 'Password', dav_path: 'Folder on the NAS', dav_ok: 'Connected to the NAS', dav_fail: 'NAS not reached: {0}',
+      pass_kept: 'leave empty to keep it', firmware: 'Firmware', fw_update: 'Update firmware', fw_update_s: 'A omega-floppy-app.bin',
+      restart: 'Restart', restart_q: 'Restart the OMEGA-Floppy?', restart_s: 'The drives are gone for a few seconds.',
+      ip: 'IP address', heap: 'Free memory', stick: 'Stick', home_wifi: 'Home Wi-Fi', network: 'Network',
+      password: 'Password', scan: 'Scan', join: 'Save & join', no_fleet: 'No other devices seen.', updating: 'Updating…',
+      done_restart: 'Done, the OMEGA-Floppy restarts.', storing: 'Storing…',
+      lose_q: 'Replace the disk in {0}?', lose_s: 'What the Amiga wrote to it is not on the stick and will be lost.', replace: 'Replace',
+      keep_failed: 'not kept: the stick refused it', fav: 'Favourite', favs: 'Favourites', no_favs: 'No favourites yet.', contents: 'Contents', reading: 'Reading the disk…', refresh: 'Refresh', df0_only: 'DF0 only', keep_one: 'Only this disk', keep_game: 'Whole game ({0} disks)',
+      keep_all: 'Whole game on stick', keeping_n: 'Keeping {0} of {1}…', kept_n: '{0} disks on the stick', dav_https_s: 'Encrypted (the certificate is not checked)', head_pos: 'Head', selftest: 'Self-test', selftest_s: 'The drive checks itself on cylinder 40, head 1',
+      up_any: 'ADF, DSK, IMG, HFE… up to {0} KB', job_load: 'Disk {0} of {1} → {2}…', job_keep: 'Disk {0} of {1} to the stick…', job_in: 'disk {0} in {1}',
+      job_kept_all: 'All {0} disks on the stick', job_kept_1: 'On the stick', job_fail: 'Disk {0}: {1}', job_busy: 'Wait: another transfer is still running', job_timeout: 'no answer from the drive',
+      wifi_lose_q: 'Join and restart?', wifi_lose_s: 'The device restarts to join the network: the disk in it is gone after that.', classic: 'Setup page (access point, ESP-NOW)'
+    },
+    nl: {
+      tab_drives: 'Drives', tab_games: 'Games', tab_files: 'Bestanden', tab_webdav: 'WebDAV', tab_more: 'Meer',
+      no_disk: 'Geen disk', eject: 'Uitwerpen', eject_q: '{0} uitwerpen?', eject_s: 'De disk gaat uit {0}. Wat de Amiga schreef blijft.',
+      cancel: 'Annuleren', load_into: 'Laden in…', in_drive: 'in {0}', disk_n_of: 'Disk {0} van {1}',
+      disk_in: 'Disk {0}: in {1}', blank: 'Lege disk', blank_s: 'Een nieuwe geformatteerde disk in {0}', wp: 'Schrijfbeveiliging',
+      wp_s: 'De Amiga kan niet op deze disk schrijven', amiga_busy: 'Amiga bezig', amiga_on: 'Amiga aan', amiga_off: 'Amiga uit',
+      wifi_password: 'Het wifi-wachtwoord klopt niet', wifi_not_found: 'Netwerk {0} niet gevonden', show_pw: 'Wachtwoord tonen', pw_wrong_s: 'Het bewaarde wachtwoord van {0} klopt niet. Vul het opnieuw in.',
+      testdisk: 'Testdisk', testdisk_s: 'Start een item op TheA1200: helemaal groen betekent dat elke track gelezen is', speed: 'Laadsnelheid', speed_s: 'Langzamer geeft de emulator meer ruimte voor muziek', none_found: 'Geen netwerken gevonden (alleen 2,4 GHz)',
+      wifi_saved: 'Opgeslagen. Ga zelf terug naar {0} en open http://omega-floppy.local',
+      stored: 'Opgeslagen', kept_stick: 'bewaard op de stick', not_kept: 'niet bewaard: geen stick', keeping: 'wordt op de stick bewaard',
+      off: 'uit', df0_on: 'DF0 aan', df0_on_s: 'Uit: OMEGA-Floppy is alleen DF1, naast een echte DF0 (reset de Amiga na een wijziging)', df1_on: 'DF1 aan', df1_on_s: 'Een tweede drive voor de Amiga (reset de Amiga na een wijziging)',
+      no_stick: 'Geen stick in de OMEGA-Floppy.', games_n: '{0} games op de stick', search: 'Zoeken',
+      notes: 'Info', manual: 'Handleiding', back: 'Terug', disks_n: '{0} disks', disk_1: '1 disk',
+      upload: 'Uploaden', new_folder: 'Nieuwe map', rename: 'Hernoemen', move: 'Verplaatsen', delete: 'Verwijderen',
+      delete_q: '{0} verwijderen?', delete_s: 'Het is dan echt weg van de stick.', folder_name: 'Naam van de map',
+      new_name: 'Nieuwe naam', move_to: 'Naar map', empty_folder: 'Hier staat niets.', uploaded: 'Geüpload',
+      dav_off: 'WebDAV is nog niet ingesteld.', dav_setup: 'Instellen', keep: 'Op stick bewaren', kept: 'Bewaard op de stick',
+      loading: 'Laden…', loaded: 'Geladen in {0}', failed: 'Mislukt: {0}', busy_try: 'Amiga bezig, probeer het zo nog eens',
+      settings: 'Instellingen', system: 'Systeem', fleet: 'Vloot', wifi: 'Wi-Fi', webdav: 'WebDAV', language: 'Taal',
+      skin: 'Skin', skin_s: 'Kleuren van deze OMEGA-Floppy', skin_upload: 'Skin uploaden (.gts)', save: 'Opslaan',
+      saved: 'Opgeslagen', dav_on: 'WebDAV aan', dav_host: 'Adres van de NAS', dav_port: 'Poort', dav_user: 'Gebruiker',
+      dav_pass: 'Wachtwoord', dav_path: 'Map op de NAS', dav_ok: 'Verbonden met de NAS', dav_fail: 'NAS niet bereikt: {0}',
+      pass_kept: 'leeg laten om het te houden', firmware: 'Firmware', fw_update: 'Firmware bijwerken', fw_update_s: 'Een omega-floppy-app.bin',
+      restart: 'Herstarten', restart_q: 'OMEGA-Floppy herstarten?', restart_s: 'De drives zijn een paar seconden weg.',
+      ip: 'IP-adres', heap: 'Vrij geheugen', stick: 'Stick', home_wifi: 'Thuis-Wi-Fi', network: 'Netwerk',
+      password: 'Wachtwoord', scan: 'Zoeken', join: 'Opslaan & verbinden', no_fleet: 'Geen andere apparaten gezien.', updating: 'Bijwerken…',
+      done_restart: 'Klaar, de OMEGA-Floppy herstart.', storing: 'Opslaan…',
+      lose_q: 'Disk in {0} vervangen?', lose_s: 'Wat de Amiga erop schreef staat niet op de stick en gaat verloren.', replace: 'Vervangen',
+      keep_failed: 'niet bewaard: de stick weigerde', fav: 'Favoriet', favs: 'Favorieten', no_favs: 'Nog geen favorieten.', contents: 'Inhoud', reading: 'Disk lezen…', refresh: 'Vernieuwen', df0_only: 'alleen DF0', keep_one: 'Alleen deze disk', keep_game: 'Hele spel ({0} disks)',
+      keep_all: 'Hele spel op stick', keeping_n: 'Bewaren {0} van {1}…', kept_n: '{0} disks op de stick', dav_https_s: 'Versleuteld (het certificaat wordt niet gecontroleerd)', head_pos: 'Kop', selftest: 'Zelftest', selftest_s: 'De drive test zichzelf op cilinder 40, kop 1',
+      up_any: 'ADF, DSK, IMG, HFE… tot {0} KB', job_load: 'Disk {0} van {1} → {2}…', job_keep: 'Disk {0} van {1} naar de stick…', job_in: 'disk {0} in {1}',
+      job_kept_all: 'Alle {0} disks staan op de stick', job_kept_1: 'Op de stick', job_fail: 'Disk {0}: {1}', job_busy: 'Wacht: er loopt nog een overdracht', job_timeout: 'geen antwoord van de drive',
+      wifi_lose_q: 'Verbinden en herstarten?', wifi_lose_s: 'Het apparaat herstart om het netwerk te nemen: de disk erin is daarna weg.', classic: 'Instelpagina (access point, ESP-NOW)'
+    }
+  };
+
+  function t(key, lang, args) {
+    var s = (STRINGS[lang] && STRINGS[lang][key]) || STRINGS.en[key] || key;
+    if (args) for (var i = 0; i < args.length; i++) s = s.split('{' + i + '}').join(String(args[i]));
+    return s;
+  }
+
+  var TAB_FEATURE = { drives: 'drives', games: 'games', files: 'files', webdav: 'webdav' };
+  function tabsFor(features) {
+    var out = [];
+    ['drives', 'games', 'files', 'webdav'].forEach(function (tab) {
+      if (features.indexOf(TAB_FEATURE[tab]) >= 0) out.push(tab);
+    });
+    out.push('more');
+    return out;
+  }
+
+  // The features with the stick's (storage:usb, games, files) on or off as /status says the stick is ready.
+  var STICK = ['storage:usb', 'games', 'files'];
+  function withStick(features, ready) {
+    var rest = features.filter(function (f) { return STICK.indexOf(f) < 0; });
+    var out = ready ? rest.concat(STICK) : rest;
+    var same = out.length === features.length && out.every(function (f) { return features.indexOf(f) >= 0; });
+    return same ? features : out;
+  }
+
+  function navMode(width) { return width < 720 ? 'bar' : 'rail'; }
+
+  function hex6(v) {
+    var m = /^#?([0-9a-f]{6})$/i.exec(String(v || ''));
+    return m ? '#' + m[1].toUpperCase() : null;
+  }
+  function rgb(h) { var n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+  function toHex(c) { return '#' + c.map(function (x) { return ('0' + Math.round(x).toString(16)).slice(-2); }).join('').toUpperCase(); }
+  function mix(a, b, f) { var x = rgb(a), y = rgb(b); return toHex([0, 1, 2].map(function (i) { return x[i] + (y[i] - x[i]) * f; })); }
+  function lum(h) {
+    return rgb(h).map(function (c) { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); })
+      .reduce(function (s, c, i) { return s + c * [0.2126, 0.7152, 0.0722][i]; }, 0);
+  }
+  function contrast(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+
+  // A GTi colour theme or skin's style fields (fill, light, dark, text, accent) as the eleven tokens (house style 3).
+  // A bar or page the text cannot be read on (a light theme's "dark") becomes the fill a little darker.
+  function skinFromTheme(th) {
+    var card = hex6(th.fill) || NEO.card, txt = hex6(th.text) || NEO.txt, dark = hex6(th.dark) || NEO.bar;
+    var bar = contrast(txt, dark) >= 4.5 ? dark : mix(card, '#000000', 0.12);
+    if (contrast(txt, bar) < 4.5) bar = card;
+    return { bg: bar, bar: bar, card: card, line: hex6(th.light) || NEO.line, txt: txt, dim: mix(txt, card, 0.4),
+             accent: hex6(th.accent) || NEO.accent, ok: NEO.ok, warn: NEO.warn, ins: NEO.ins, danger: NEO.danger };
+  }
+
+  function skinPresets() {
+    var out = [{ name: 'NEO', tokens: Object.assign({}, NEO) }];
+    Object.keys(THEMES).forEach(function (n) { out.push({ name: n, tokens: skinFromTheme(THEMES[n]) }); });
+    return out;
+  }
+
+  // The eleven CSS variables from tokens; a missing or bad one is NEO's.
+  function applySkin(tokens, style) {
+    TOKENS.forEach(function (k) { style.setProperty('--' + k, hex6(tokens && tokens[k]) || NEO[k]); });
+  }
+
+  // The drives this device reaches, from /status and /api/drive (OMEGA-Floppy: DF0, and DF1 when it is on), one card each:
+  // the disk's name, one status line, write protect, and dimmed with the reason while the Amiga reads its drive.
+  function keptLine(kept, lang) {
+    if (kept === 'stick') return t('kept_stick', lang);
+    if (kept === 'lost') return t('not_kept', lang);
+    if (kept === 'keeping') return t('keeping', lang);
+    if (kept === 'failed') return t('keep_failed', lang);
+    return '';
+  }
+  // names: what the device calls its drives (/api/system/info drive_names; a Webby dongle: ['Gotek']), DF0 and DF1 when none.
+  // DF0's switch (OMEGA-Floppy, DF0 off): /status says it on every refresh (its trailing df0.on), /api/system/info is the
+  // fallback (df0_on); a device that says neither (a dongle, older firmware) has its DF0.
+  function df0On(st, info) {
+    if (st && st.df0 && 'on' in st.df0) return st.df0.on !== false;
+    if (info && 'df0_on' in info) return info.df0_on !== false;
+    return true;
+  }
+
+  function driveCards(st, drive, lang, names) {
+    st = st || {};
+    var busy = !!(drive && drive.motor);
+    var cards = [];
+    function card(id, loaded, name, wp, kept, stored) {
+      var line = keptLine(kept, lang) || (!loaded ? '' : stored === undefined ? Math.round((st.size || 0) / 1024) + ' KB' :
+        stored ? t('stored', lang) + ' · 880 KB' : t('storing', lang));
+      cards.push({ id: id, label: (names && names[id === 'DF1' ? 1 : 0]) || id, loaded: !!loaded, name: loaded ? name : t('no_disk', lang), wp: !!wp, line: line,
+                   dimmed: busy, reason: busy ? t('amiga_busy', lang) : '' });
+    }
+    if (st.df0_on !== false) card('DF0', st.loaded, st.name, st.wp, st.df0 && st.df0.stick && st.df0.stick.kept, st.stored);
+    if (st.df1 && st.df1.on) card('DF1', st.df1.mounted, st.df1.name, st.df1.wp, st.df1.stick && st.df1.stick.kept, st.df1.stored);
+    return cards;
+  }
+
+  // A job: one or more disks loaded into drives (kind 'load', to: each disk's drive name) or kept on the stick (kind 'keep'),
+  // done disks finished, part the percent of the current one, state run | ok | fail (error). The bar in the row that
+  // started it fills with jobPct and says jobText, until it is really done.
+  function jobPct(j) {
+    if (j.state === 'ok') return 100;
+    if (!j.disks.length) return 0;
+    return Math.round((j.done + (j.part || 0) / 100) / j.disks.length * 100);
+  }
+  function jobText(j, lang) {
+    var n = j.disks.length, i = j.done + 1;
+    if (j.state === 'fail') return t('job_fail', lang, [i, j.error || '']);
+    if (j.state === 'run') return j.kind === 'keep' ? t('job_keep', lang, [i, n]) : t('job_load', lang, [i, n, j.to[j.done]]);
+    if (j.kind === 'keep') return n === 1 ? t('job_kept_1', lang) : t('job_kept_all', lang, [n]);
+    var s = j.disks.map(function (d, k) { return t('job_in', lang, [k + 1, j.to[k]]); }).join(', ');
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+
+  // A load into drive (0 or 1) would lose what the Amiga wrote to the disk there: a NAS disk not kept, or a stick disk
+  // whose changes cannot go back now (no stick, another stick, its file gone...). Waiting changes go first (the drive's
+  // replace hook writes them back), so they need no question.
+  function replaceWarning(st, drive) {
+    var d = st && (drive ? st.df1 : st.df0);
+    var s = d && d.stick;
+    if (!s) return false;
+    if (s.kept === 'lost' || s.kept === 'keeping' || s.kept === 'failed') return true;
+    return s.pending > 0 && ['none', 'on_stick', 'waiting'].indexOf(s.state) < 0;
+  }
+
+  // The Games tab: /api/games/list's games by title (no regard to case), those whose title has `search` in it.
+  function gameTiles(list, search) {
+    var q = String(search || '').toLowerCase();
+    return ((list && list.games) || []).filter(function (g) { return !q || g.title.toLowerCase().indexOf(q) >= 0; })
+      .sort(function (a, b) { return a.title.toLowerCase() < b.title.toLowerCase() ? -1 : a.title.toLowerCase() > b.title.toLowerCase() ? 1 : 0; });
+  }
+
+  function base(path) { var f = path.split('/').pop(); return f.replace(/\.adf$/i, ''); }
+  function fileUrl(path) { return path ? '/api/usb/file?path=' + encodeURIComponent(path) : ''; }
+
+  // A game's page: its cover and notes, its disks, which drive holds each (by the disk's name: a drive shows its file's
+  // name without .adf), and the drives a disk can go into.
+  function program(game, st, features) {
+    st = st || {};
+    var df0 = st.loaded ? String(st.name || '').toLowerCase() : null;
+    var df1 = st.df1 && st.df1.on && st.df1.mounted ? String(st.df1.name || '').toLowerCase() : null;
+    var inDrive = game.disks.map(function (d) {
+      var b = base(d).toLowerCase();
+      return b === df0 ? 'DF0' : b === df1 ? 'DF1' : null;
+    });
+    var only = df0Only(game.title);
+    return { title: game.title, coverUrl: fileUrl(game.cover), nfoUrl: fileUrl(game.nfo), manualUrl: fileUrl(game.manual),
+             disks: game.disks, names: game.disks.map(base), inDrive: inDrive, df0Only: only,
+             // DF0 off (OMEGA-Floppy next to a real DF0): DF1 is the only drive a disk can go into
+             targets: st.df0_on === false ? ['DF1'] : features.indexOf('df1') >= 0 && !only ? ['DF0', 'DF1'] : ['DF0'] };
+  }
+
+  // The NAS list: its first letters (a digit or anything else is '#'), the names under one letter, or all whose name has
+  // `search` in it (a search looks over every letter), and a game folder's disks in disk order and its cover.
+  function letterOf(name) {
+    var c = String(name).charAt(0).toUpperCase();
+    return c >= 'A' && c <= 'Z' ? c : '#';
+  }
+  function letters(names) {
+    var seen = {};
+    names.forEach(function (n) { seen[letterOf(n)] = 1; });
+    return Object.keys(seen).sort();
+  }
+  function pickRows(names, letter, search) {
+    var q = String(search || '').toLowerCase();
+    if (q) return names.filter(function (n) { return n.toLowerCase().indexOf(q) >= 0; });
+    if (!letter) return names.slice();
+    return names.filter(function (n) { return letterOf(n) === letter; });
+  }
+  function natural(a, b) {
+    return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  }
+  function diskPlan(files) {
+    var disks = files.filter(function (f) { return /\.adf$/i.test(f.name); }).map(function (f) { return f.name; }).sort(natural);
+    var cover = files.filter(function (f) { return /\.(png|jpe?g)$/i.test(f.name); }).map(function (f) { return f.name; }).sort(natural)[0] || '';
+    var nfo = files.filter(function (f) { return /\.nfo$/i.test(f.name); }).map(function (f) { return f.name; })[0] || '';
+    return { disks: disks, cover: cover, nfo: nfo };
+  }
+
+  // Games that load from DF0 alone, every disk of them: no DF0+DF1, no Load DF1. Matched by
+  // titleKey: without "(...)" tags, ", The" moved to the front, roman numbers as digits, letters and digits only.
+  var DF0_ONLY = [
+    "A.G.E. - Advanced Galactic Empire", "A.M.C. - Astro Marine Corps (cracked version test)",
+    "After Burner (Activision 2 disks version)", "Air Support", "Alcatraz", "Alien 3", "Alien Breed",
+    "Alien Breed - Special Edition '92", "Alien Breed Tower Assault (OCS & AGA)",
+    "Alien Breed 3D 2 (AGA 2MB version)(cracked version test)", "'Allo! 'Allo! Cartoon Fun!", "Altered Beast",
+    "American Gladiators (cracked version test)", "Another World", "Apocalypse", "Aquanauts (cracked version test)",
+    "Aquaventura", "Armalyte", "ATR - All Terrain Racing (cracked version test)", "B17 Flying Fortress", "B.A.T.",
+    "B.A.T. II (cracked version test)", "Back to the Future - part III", "Bangkok Knights",
+    "Barbarian II (Palace)(2 disks version)", "Bargon Attack", "Beavers", "Behind the Iron Gate",
+    "Best of the Best - Championship Karate", "Beverly Hills Cop", "Black Sect (Fr)", "Blitz Tennis", "Blood Money",
+    "Borobodur", "Brat", "Brian the Lion (OCS & AGA)", "Bubble Gun (cracked version test)",
+    "Buffalo Bill's Wild West Show (cracked version test)", "Bump N Burn", "Cadaver", "California Games", "Campaign",
+    "Carthage", "Celtic Legends", "Chuck Rock", "Chuck Rock 2", "City Cars (cracked version test)",
+    "Club Football - The Manager", "COALA (ECS & AGA)", "Combo Racer", "Corporation", "Cosmic Spacehead",
+    "Cougar Force (cracked version test)", "Crime Time (cracked version test)", "Curse of Enchantia",
+    "Cyber Empires (cracked version test)", "Cygnus 8 (.adf's)", "Dalek Attack",
+    "Damage - the sadistic Butchering of Humanity (cracked version test)", "DarkSpyre", "Denaris (2 disks version)",
+    "Deuteros", "Devious Designs", "Discovery - in the steps of Columbus", "Double Agent", "Dragonflight",
+    "Dyter 07 (2 disks version)(cracked version test)", "Eagle's Rider", "East vs West - Berlin 1948",
+    "European Champions (Ocean)", "Exile (AGA)", "Exodus 3010 (cracked version test)", "Explora III (Fr)",
+    "F1 Manager (cracked version test)", "F-19 Stealth Fighter", "Fantastic Dizzy (OCS)", "Fantastic Voyage",
+    "Fatman - the Caped Consumer", "Fighter Bomber", "Fire and Ice", "First Samurai", "Flashback",
+    "Forgotten Worlds", "Forest Dumb (Pl)(cracked version test)",
+    "Forest Dumb Forever!!! (Pl)(cracked version test)", "Four Crystals of Trazere, The", "Frenetic", "Full Contact",
+    "Fury of the Furries", "Future Space", "Fuzzball", "Galdregon's Domain", "Games, The - Summer Edition",
+    "Games, The - Winter Edition", "Gateway Y (cracked version test)", "Garrison", "Garrison II",
+    "Gem Stone Legend (cracked version test)", "Ghouls n Ghosts", "Gilbert - Escape from Drill", "Gobliiins",
+    "Gobliins 2", "Goblins 3", "Golden Eagle (cracked version test)", "Grand National",
+    "Grand Prix 500 2 (cracked version test)", "Guardian (AGA)", "Harlequin",
+    "Hero's Quest - so you want to be a hero", "Hexuma (De)", "Highway Hawks", "Hoi", "Hollywood Poker Pro",
+    "Home Alone", "Hot Rubber (.adf's)", "Hoyle's Official Book of Games Vol.1", "Humans, The", "Immortal, The",
+    "Ishar (OCS & AGA)", "Ishar 2 (OCS)", "Island of Lost Hope", "Jim Power", "Jinks", "Joe & Mac Caveman Ninja",
+    "Kaiser (De)(cracked version test)", "Katakis", "Kick Off 3 (OCS & AGA)", "Killing Cloud, The",
+    "Leisure Suit Larry II", "Legend", "Legend of Ragnarok (cracked version test)",
+    "Little Red Riding Hood (cracked version test)", "Lombard RAC Rally", "Lorna (cracked version test)",
+    "Lotus III", "Master Axe (AGA)(cracked version test)", "Maupiti Island", "Mega Twins", "Metal Masters",
+    "Miami Chase", "Miki (Pl)(cracked version test)", "Missiles Over Xerion", "Mobile Warfare (.adf's)",
+    "Moonshine Racers", "Morph (OCS)", "Mortal Weapon (Pl)(cracked version test)", "MOT (Fr)(cracked version test)",
+    "Mr. Blobby", "Murders in Space", "Mystere - Fuga dal Castello di Lockness (It)(.adf's)", "New York Warriors",
+    "Ninja Remix", "Ninja Warriors, The", "Olympique de Marseille", "Operation Stealth", "Operation Wolf", "Ork",
+    "Oscar", "Out Run Europa", "Outlands (cracked version test)", "Overkill (AGA)", "Panza Kick Boxing",
+    "Paradise Lost (cracked version test)", "Pierre le Chef is... Out to Lunch (AGA)", "Pinball Hazard", "Pinkie",
+    "Poltergeist (cracked version test)", "Power Drift", "Playdays", "Predator (cracked version test)", "Predator 2",
+    "Premiere", "Prophecy I - the Viking Child", "Psyborg", "Push-Over", "Putty Squad (AGA)(cracked version test)",
+    "Quik the Thunder Rabbit", "Rainbow Warriors (cracked version test)", "Ranx - the Videogame",
+    "Realm of the Trolls (.adf's)", "Realms", "Retee 2!", "Robinson's Requiem (OCS)(.adf's)", "Robocop 2",
+    "Rock'n Roll", "Rooster (Pl)(cracked version test)", "Rooster II (Pl)(cracked version test)", "Rubicon",
+    "Safari Guns (cracked version test)", "Samurai - the Way of the Warrior", "Sanctuary (De)(cracked version test)",
+    "Savage", "Second Samurai (OCS & AGA)", "Silly Putty", "Sink or Swim", "Shadow of the Beast",
+    "Shadow of the Beast II", "Shadow Sorcerer", "Skarb Templariuszy (Pl)(cracked version test)", "Skidmarks",
+    "Snapperazzi", "Spaceball", "Space Gun", "Space Quest III", "Spirit of Adventure (cracked version test)",
+    "StarRay", "Steel Empire", "Stellar Crusade", "Strike Aces", "Stryx", "Sturmtruppen (cracked version test)",
+    "Super Cars", "Super Cars II", "Super Cauldron", "Super League Manager (AGA)",
+    "Super Methane Bros (cracked version test)", "Super Ski II", "Super Skweek", "Super Space Invaders",
+    "Super Sport Challenge", "Super Taekwondo Master (Pl)(cracked version test)", "Superman - the Man of Steel",
+    "Surf Ninjas (AGA)", "Swords and Galleons (cracked version test)", "Tactical Manager", "Tactical Manager 2",
+    "Tennis Cup II", "Theatre of Death", "Thunder Jaws", "Thunderhawk AH-73M", "Time Race", "Time Soldier",
+    "Tin Toy Adventure (AGA)(.adf's)", "Tiny Skweeks", "Tip Off", "Torvak the Warrior", "Transarctica (OCS)",
+    "Transarctica (AGA)(cracked version test)", "Traps'n'Treasures", "Trolls (OCS & AGA)", "Turbo Out Run", "Tusker",
+    "Ultima V", "Universe", "Venus the Flytrap", "VideoKid", "Vital Light", "Viz - the Game", "Walpurgis (PD game)",
+    "Warm-Up (.adf's)", "Warriors of Releyne", "Ween - the Prophecy", "Wembley International Soccer (AGA)",
+    "Western Games", "West Phaser (cracked version test)", "Whizz (OCS & AGA)", "Wings of Death",
+    "Wizardry - Bane of the Cosmic Forge", "Wolfchild", "Wonder Dog", "Woody's World",
+    "Worlds of Legend - Son of the Empire", "WWF European Rampage Tour", "WWF Wrestle Mania",
+    "Xenon 2 (2 disks version)", "Xenophobe", "X-Out (2 disks version)", "Zool (OCS & AGA)", "Zool 2 (OCS)",
+    // the NAS's own names for four of them
+    "Jim Power in Mutant Planet", "Garrison 2 Legend Continues", "Discovery", "Damage"
+  ];
+  var ROMAN = { i: '1', ii: '2', iii: '3', iv: '4', v: '5', vi: '6', vii: '7', viii: '8', ix: '9', x: '10' };
+  function titleKey(t) {
+    var s = String(t || '').replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').trim();
+    var m = /^(.*?),\s*(the|a|an|der|die|das|le|la|les|il)\b(.*)$/i.exec(s);
+    if (m) s = m[2] + ' ' + m[1] + m[3];
+    // the NAS's spellings too: no "the" ("Shadow of Beast 2"), a series' first as a bare "1" ("Zool 1")
+    var w = s.toLowerCase().split(/[^a-z0-9]+/).filter(function (x) { return x && x !== 'the'; })
+      .map(function (x) { return ROMAN[x] || x; });
+    if (w.length > 1 && w[w.length - 1] === '1') w.pop();
+    return w.join('');
+  }
+  var df0Keys = null;
+  function df0Only(title) {
+    if (!df0Keys) { df0Keys = {}; DF0_ONLY.forEach(function (n) { df0Keys[titleKey(n)] = 1; }); }
+    return !!df0Keys[titleKey(title)];
+  }
+
+  // The stick game whose disks hold `path` (a drive's source; FAT names in any case), or null.
+  function gameForDisk(list, path) {
+    if (!list || !list.games || !path) return null;
+    var p = String(path).toLowerCase();
+    for (var i = 0; i < list.games.length; i++)
+      for (var d = 0; d < list.games[i].disks.length; d++) if (list.games[i].disks[d].toLowerCase() === p) return list.games[i];
+    return null;
+  }
+  // The NAS folder of a disk loaded from it ("" for none).
+  function nasFolder(path) {
+    if (!path) return '';
+    var i = String(path).lastIndexOf('/');
+    return i > 0 ? path.slice(0, i) : '/';
+  }
+
+  // A favourite's key on the OMEGA-Floppy (/FAVS.TXT): a stick game by its folder (a loose one in the root by its first
+  // disk), a file by its path, a NAS folder as "nas:" + its path.
+  function favKey(game, nasPath) {
+    if (game) return game.folder !== '/usb' ? game.folder : game.disks[0];
+    return 'nas:' + nasPath;
+  }
+
+  // What is on an ADF (AmigaDOS): its name, OFS or FFS (NDOS for anything else), and its folders and files with their
+  // sizes, read from the root block (880) through the header blocks' hash tables and hash chains. A broken disk cannot
+  // make it loop: every block is read once.
+  function adfDir(buf) {
+    var b = new Uint8Array(buf);
+    var none = { name: '', kind: 'NDOS', entries: [] };
+    if (b.length < 901120 || b[0] !== 0x44 || b[1] !== 0x4f || b[2] !== 0x53) return none;
+    var dv = new DataView(b.buffer, b.byteOffset, b.length);
+    var u32 = function (blk, off) { return dv.getUint32(blk * 512 + off); };
+    var s32 = function (blk, off) { return dv.getInt32(blk * 512 + off); };
+    var name = function (blk) {
+      var n = Math.min(b[blk * 512 + 432], 30), s = '';
+      for (var i = 0; i < n; i++) s += String.fromCharCode(b[blk * 512 + 433 + i]);
+      return s;
+    };
+    if (u32(880, 0) !== 2 || s32(880, 508) !== 1) return { name: '', kind: b[3] & 1 ? 'FFS' : 'OFS', entries: [] };
+    var seen = {};
+    function dir(blk, depth) {
+      var out = [];
+      for (var i = 0; i < 72; i++) {
+        var h = u32(blk, 24 + 4 * i);
+        while (h > 1 && h < 1760 && !seen[h]) {
+          seen[h] = 1;
+          var sec = s32(h, 508);
+          if (sec === 2) out.push({ name: name(h), dir: true, entries: depth < 8 ? dir(h, depth + 1) : [] });
+          else if (sec === -3) out.push({ name: name(h), size: u32(h, 324) });
+          h = u32(h, 496);
+        }
+      }
+      return out.sort(function (a, c) { return (a.dir === c.dir ? 0 : a.dir ? -1 : 1) || natural(a.name, c.name); });
+    }
+    seen[880] = 1;
+    return { name: name(880), kind: b[3] & 1 ? 'FFS' : 'OFS', entries: dir(880, 0) };
+  }
+
+  // A path's levels for a breadcrumb: the stick's from /usb, the NAS's from /.
+  function crumbs(path) {
+    var parts = String(path || '/').split('/').filter(Boolean);
+    var out = [];
+    var acc = '';
+    if (parts[0] !== 'usb') out.push({ name: '/', path: '/' });
+    parts.forEach(function (p) { acc += '/' + p; out.push({ name: p, path: acc }); });
+    return out.length ? out : [{ name: '/', path: '/' }];
+  }
+
+  // A skin file the user picks: a GTi .gts (magic GTS1, a reserved byte, the slot list version, the manifest's length
+  // as 2 bytes little endian, then the manifest's JSON: the style fields and the name) or a colour theme
+  // as JSON. Its name and its tokens (skinFromTheme), or null for anything else.
+  function skinFromFile(buf, filename) {
+    var b = new Uint8Array(buf);
+    var json = null;
+    try {
+      if (b.length >= 8 && String.fromCharCode(b[0], b[1], b[2], b[3]) === 'GTS1') {
+        var n = b[6] | b[7] << 8;
+        json = JSON.parse(new TextDecoder().decode(b.subarray(8, 8 + n)));
+      } else {
+        json = JSON.parse(new TextDecoder().decode(b));
+      }
+    } catch (e) { return null; }
+    if (!json || typeof json !== 'object' || !hex6(json.fill) || !hex6(json.text)) return null;
+    var name = String(json.name || String(filename || 'SKIN').replace(/\.[^.]*$/, '')).toUpperCase().slice(0, 24);
+    return { name: name, tokens: skinFromTheme(json) };
+  }
+
+  return { TOKENS: TOKENS, NEO: NEO, STRINGS: STRINGS, t: t, tabsFor: tabsFor, navMode: navMode, contrast: contrast,
+           mix: mix, hex6: hex6, skinFromTheme: skinFromTheme, skinPresets: skinPresets, applySkin: applySkin,
+           driveCards: driveCards, df0On: df0On, gameTiles: gameTiles, program: program, crumbs: crumbs, fileUrl: fileUrl,
+           skinFromFile: skinFromFile, replaceWarning: replaceWarning, letters: letters, pickRows: pickRows,
+           diskPlan: diskPlan, gameForDisk: gameForDisk, nasFolder: nasFolder, favKey: favKey, adfDir: adfDir, titleKey: titleKey,
+           df0Only: df0Only, withStick: withStick, jobPct: jobPct, jobText: jobText };
+})();
+if (typeof module !== 'undefined') module.exports = AppLogic;
+// The app's shell: what the device can do (/api/system/info), its skin (/api/skin), navigation (a bar
+// below 720 px, a rail from 720), the drive strip, sheets for questions, a toast for what happened, /status every 2 s.
+var UI = (function () {
+  'use strict';
+  var L = AppLogic;
+  var ui = { lang: 'en', info: null, status: null, drive: null, features: [], tab: 'drives', views: {}, sub: null };
+  var $ = function (id) { return document.getElementById(id); };
+  ui.$ = $;
+  ui.t = function (k) { return L.t(k, ui.lang, Array.prototype.slice.call(arguments, 1)); };
+
+  ui.esc = function (s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  };
+  ui.h = function (html) { var d = document.createElement('div'); d.innerHTML = html; return d.firstElementChild; };
+
+  // fetch as JSON; a refusal's {"error":..} becomes the thrown message
+  ui.api = function (url, opt) {
+    return fetch(url, opt).then(function (r) {
+      return r.text().then(function (txt) {
+        var j = null;
+        try { j = txt ? JSON.parse(txt) : {}; } catch (e) { j = { error: txt }; }
+        if (!r.ok) { var err = new Error((j && (j.error || j.err)) || ('HTTP ' + r.status)); err.code = j && j.code; err.status = r.status; throw err; }
+        return j;
+      });
+    });
+  };
+  ui.post = function (url) { return ui.api(url, { method: 'POST' }); };
+  // A POST of a transfer (a disk from the NAS, onto the stick): an answer that does not come within ms (the drive restarted
+  // or left the network) fails it, so its job ends and the next can start.
+  ui.postJob = function (url, ms) {
+    if (typeof AbortController === 'undefined') return ui.post(url);
+    var c = new AbortController(), t = setTimeout(function () { c.abort(); }, ms || 120000);
+    return ui.api(url, { method: 'POST', signal: c.signal }).then(function (j) { clearTimeout(t); return j; }, function (e) {
+      clearTimeout(t);
+      throw e && e.name === 'AbortError' ? new Error(ui.t('job_timeout')) : e;
+    });
+  };
+  ui.q = function (o) {
+    return Object.keys(o).map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(o[k]); }).join('&');
+  };
+
+  var toastTimer = null;
+  ui.toast = function (msg, bad) {
+    var t = $('toast');
+    t.textContent = msg;
+    t.className = 'toast on' + (bad ? ' bad' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.className = 'toast'; }, 3500);
+  };
+  ui.fail = function (e) { ui.toast(e && e.code === 'motor' ? ui.t('busy_try') : ui.t('failed', e && e.message || e), true); };
+
+  // A sheet: title, sentence, buttons [{label, cls, fn}]; the safe choice first (left), the action last.
+  ui.sheet = function (title, text, buttons, body) {
+    var s = $('sheet');
+    s.innerHTML = '<h3>' + ui.esc(title) + '</h3>' + (text ? '<p>' + ui.esc(text) + '</p>' : '');
+    if (body) s.appendChild(body);
+    var row = ui.h('<div class="btns"></div>');
+    buttons.forEach(function (b) {
+      var el = ui.h('<button class="btn ' + (b.cls || '') + '">' + ui.esc(b.label) + '</button>');
+      el.onclick = function () { if (!b.keep) ui.close(); if (b.fn) b.fn(); };
+      row.appendChild(el);
+    });
+    s.appendChild(row);
+    $('veil').hidden = false;
+  };
+  ui.close = function () { $('veil').hidden = true; };
+  // Before a load into drive (0 or 1): asked first when what the Amiga wrote to the disk there would be lost.
+  ui.beforeLoad = function (drive, fn) {
+    if (!L.replaceWarning(ui.status, drive)) { fn(); return; }
+    ui.confirm(ui.t('lose_q', ui.driveName(drive)), ui.t('lose_s'), ui.t('replace'), fn);
+  };
+  ui.confirm = function (title, text, label, fn) {
+    ui.sheet(title, text, [{ label: ui.t('cancel') }, { label: label, cls: 'danger', fn: fn }]);
+  };
+  $('veil').onclick = function (e) { if (e.target === $('veil')) ui.close(); };
+
+  var ICON = {
+    drives: '<path d="M5 3h11l3 3v15H5z M8 3v5h7V3 M8 14h8v7H8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
+    games: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+    files: '<path d="M3 6h7l2 2h9v11H3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>',
+    webdav: '<path d="M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.5 1A3.5 3.5 0 0 0 7 18z" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+    more: '<circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/>'
+  };
+
+  function renderNav() {
+    var tabs = L.tabsFor(ui.features);
+    if (tabs.indexOf(ui.tab) < 0) ui.tab = tabs[0];
+    ['rail', 'tabbar'].forEach(function (id) {
+      var nav = $(id);
+      nav.innerHTML = '';
+      tabs.forEach(function (tab) {
+        var b = ui.h('<button class="' + (tab === ui.tab ? 'on' : '') + '"><svg viewBox="0 0 24 24">' + ICON[tab] +
+          '</svg><span>' + ui.esc(ui.t('tab_' + tab)) + '</span></button>');
+        b.onclick = function () { ui.go(tab); };
+        nav.appendChild(b);
+      });
+    });
+  }
+
+  ui.go = function (tab, sub) {
+    ui.tab = tab;
+    ui.sub = sub || null;
+    try { localStorage.setItem('fd_tab', tab); } catch (e) { /* private window */ }
+    renderNav();
+    ui.render();
+    window.scrollTo(0, 0);
+  };
+  ui.render = function () {
+    var v = ui.views[ui.tab];
+    var view = $('view');
+    view.innerHTML = '';
+    if (v) v(view, ui.sub);
+  };
+
+  function renderHeader() {
+    var s = ui.status || {};
+    $('dev').textContent = (ui.info && ui.info.device) || 'OMEGA-Floppy';
+    document.title = $('dev').textContent;
+    var parts = [s.devname || '', 'amiga' in s ? (s.amiga ? ui.t('amiga_on') : ui.t('amiga_off')) : ''];   // a dongle cannot see the Amiga
+    if (ui.drive && ui.drive.motor) parts.push(ui.t('amiga_busy'));
+    if (s.wifi_error) parts = [ui.t('wifi_' + s.wifi_error, s.ssid)];
+    $('stat').textContent = parts.filter(Boolean).join(' · ');
+    $('dot').className = 'dot' + (s.ip ? ' on' : '');
+  }
+
+  // Every drive this device reaches (OMEGA-Floppy: DF0 and DF1), small, at the bottom of every tab.
+  ui.renderStrip = function () {
+    var strip = $('strip');
+    strip.innerHTML = '';
+    ui.driveCards().forEach(function (c) {
+      var d = ui.h('<div class="drv' + (c.loaded ? ' in' : '') + (c.dimmed ? ' off' : '') + '"><span><b>' + ui.esc(c.label) + '</b>' +
+        ui.esc(c.name) + '</span><span class="dim">' + ui.esc(c.line) + '</span></div>');
+      d.onclick = function () { ui.go('drives'); };
+      strip.appendChild(d);
+    });
+  };
+  ui.driveCards = function () { return []; };   // filled in by Drives
+  // drive 0 or 1 as the device calls it: DF0/DF1, or a dongle's 'Gotek'
+  ui.driveName = function (d) { var n = (ui.info && ui.info.drive_names) || []; return n[d] || 'DF' + d; };
+
+  ui.refresh = function () {
+    return Promise.all([ui.api('/status'), ui.api('/api/drive').catch(function () { return null; })]).then(function (r) {
+      ui.status = r[0];
+      // OMEGA-Floppy (DF0 off): the switch as this status says it (a change from the knob or another tab reaches the page)
+      if (ui.status && ((ui.status.df0 && 'on' in ui.status.df0) || (ui.info && 'df0_on' in ui.info)))
+        ui.status.df0_on = AppLogic.df0On(ui.status, ui.info);
+      ui.drive = r[1];
+      // a stick in or out: its tabs and actions come and go without a reload, Games reads it again
+      var f = L.withStick(ui.features, !!(ui.status.usb && ui.status.usb.state === 'ready'));
+      if (f !== ui.features) {
+        ui.features = f;
+        ui.games = null;
+        renderNav();
+        if ($('veil').hidden) ui.render();
+      }
+      renderHeader();
+      ui.renderStrip();
+      var v = ui.views[ui.tab];
+      if (v && v.live && $('veil').hidden) ui.render();   // a view that shows the drives follows them
+      else if (v && v.redraw) v.redraw();                  // or redraws the part that does
+    }).catch(function () { $('dot').className = 'dot'; });
+  };
+
+  // Favourites, kept on the OMEGA-Floppy (/api/favs): a set of keys (AppLogic.favKey), and a star button for any of them.
+  ui.favs = {};
+  ui.loadFavs = function () {
+    return ui.api('/api/favs').then(function (f) { ui.favs = {}; (f.favs || []).forEach(function (k) { ui.favs[k] = 1; }); }).catch(function () {});
+  };
+  ui.isFav = function (key) { return !!ui.favs[key]; };
+  ui.star = function (key) {
+    var b = ui.h('<button class="star' + (ui.isFav(key) ? ' on' : '') + '" aria-label="' + ui.esc(ui.t('fav')) + '">' +
+      (ui.isFav(key) ? '★' : '☆') + '</button>');
+    b.onclick = function (e) {
+      e.stopPropagation();
+      var on = !ui.isFav(key);
+      ui.post('/api/favs?' + ui.q({ path: key, on: on ? 1 : 0 })).then(function (f) {
+        ui.favs = {};
+        (f.favs || []).forEach(function (k) { ui.favs[k] = 1; });
+        b.className = 'star' + (on ? ' on' : '');
+        b.textContent = on ? '★' : '☆';
+      }).catch(ui.fail);
+    };
+    return b;
+  };
+
+  // The running (or last) transfer and the bars that show it (AppLogic.jobPct/jobText: a toast went
+  // before the work was done). A bar is a row or line bound to the job's key (a folder): the whole job fills it; a disk's
+  // row (bound with its disk) fills for that disk only. One job at a time; a finished one stays 30 s, a failed one until
+  // the next starts.
+  ui.job = null;
+  var bars = [], jobTimer = null;
+  function paintBar(b) {
+    var j = ui.job, pct = 0, text = null, run = false;
+    if (j && j.key === b.key) {
+      if (b.disk == null) {
+        pct = L.jobPct(j); text = L.jobText(j, ui.lang); run = j.state === 'run';
+      } else {
+        var k = j.disks.indexOf(b.disk);
+        if (k >= 0 && k < j.done) { pct = 100; text = '✓ ' + (j.kind === 'keep' ? ui.t('job_kept_1') : j.to[k]); }
+        else if (k >= 0 && k === j.done && j.state !== 'ok') { pct = j.part || 0; run = j.state === 'run'; text = L.jobText(j, ui.lang); }
+      }
+    }
+    b.fill.style.width = (run && !pct ? 100 : pct) + '%';
+    b.fill.className = 'fill' + (run ? ' run' : '') + (run && !pct ? ' wait' : '') + (text != null && j.state === 'fail' ? ' bad' : '');
+    if (b.text) {
+      if (text != null) { if (!b.saved) { b.orig = b.text.textContent; b.saved = true; } b.text.textContent = text; }
+      else if (b.saved) { b.text.textContent = b.orig; b.saved = false; }
+    }
+    if (b.hide) b.el.hidden = text == null;
+  }
+  // el fills with the job of `key` (of `disk` alone when given); textEl says what it does (its own text comes back after);
+  // hide: el shows only while there is something to say.
+  ui.jobBind = function (el, key, textEl, disk, hide) {
+    var b = { el: el, key: key, text: textEl || null, disk: disk == null ? null : disk, hide: !!hide, fill: document.createElement('i') };
+    bars = bars.filter(function (x) { return x.el.isConnected; });   // rows of views gone by
+    el.classList.add('jobbed');
+    el.insertBefore(b.fill, el.firstChild);
+    bars.push(b);
+    paintBar(b);
+    return el;
+  };
+  // textEl got its own text after it was bound (a row that looks up its disks): that is the text to come back to.
+  ui.jobText = function (textEl) {
+    bars.forEach(function (b) { if (b.text === textEl && b.saved) { b.orig = textEl.textContent; b.saved = false; paintBar(b); } });
+  };
+  function paintBars() {
+    bars = bars.filter(function (b) { return b.el.isConnected; });
+    bars.forEach(paintBar);
+  }
+  // A new job (null while one runs: the toast says so). to: each disk's drive name, for a load.
+  ui.jobStart = function (key, kind, disks, to) {
+    if (ui.job && ui.job.state === 'run') { ui.toast(ui.t('job_busy'), true); return null; }
+    clearTimeout(jobTimer);
+    ui.job = { key: key, kind: kind, disks: disks, to: to || [], done: 0, part: 0, state: 'run' };
+    paintBars();
+    return ui.job;
+  };
+  ui.jobSet = function (patch) {
+    var j = ui.job;
+    if (!j) return;
+    Object.keys(patch).forEach(function (k) { j[k] = patch[k]; });
+    paintBars();
+    if (j.state === 'ok' || j.state === 'fail') ui.toast(L.jobText(j, ui.lang), j.state === 'fail');
+    if (j.state === 'ok') jobTimer = setTimeout(function () { if (ui.job === j) { ui.job = null; paintBars(); } }, 30000);
+  };
+  ui.errText = function (e) { return e && e.code === 'motor' ? ui.t('busy_try') : (e && e.message) || String(e); };
+
+  ui.applySkin = function (tokens) { L.applySkin(tokens, document.documentElement.style); };
+
+  ui.start = function () {
+    try { var saved = localStorage.getItem('fd_skin'); if (saved) ui.applySkin(JSON.parse(saved)); } catch (e) { /* none yet */ }
+    ui.api('/api/skin').then(function (s) {
+      ui.applySkin(s.tokens);
+      try { localStorage.setItem('fd_skin', JSON.stringify(s.tokens)); } catch (e) { /* private window */ }
+    }).catch(function () {});
+    ui.api('/api/system/info').then(function (i) {
+      ui.info = i;
+      ui.features = i.features || ['drives'];
+      ui.lang = i.lang === 'nl' ? 'nl' : 'en';
+      document.documentElement.lang = ui.lang;
+      var last = null;
+      try { last = localStorage.getItem('fd_tab'); } catch (e) { /* private window */ }
+      ui.tab = last || 'drives';
+      renderNav();
+      ui.loadFavs().then(function () { ui.render(); });
+      ui.render();
+      ui.refresh();
+      setInterval(ui.refresh, 2000);
+    }).catch(function () { $('stat').textContent = 'offline'; });
+  };
+  return ui;
+})();
+// Drives: one card per drive (its disk, one status line, one action: eject, asked first), then per
+// drive its settings: write protect, an empty disk, a disk from this computer; and DF1's switch.
+(function (ui) {
+  'use strict';
+  ui.driveCards = function () { return AppLogic.driveCards(ui.status, ui.drive, ui.lang, ui.info && ui.info.drive_names); };
+
+  // Each drive's game: where its disk came from (/api/drive/source, asked when a disk changes), then its
+  // cover and where a tap goes: the stick game's page, or its folder on the NAS.
+  var art = [{}, {}];
+  var srcKey = '';
+  function findArt() {
+    var st = ui.status || {};
+    var key = (st.load_id || 0) + ':' + ((st.df1 && st.df1.load_id) || 0);
+    if (key === srcKey) return;
+    srcKey = key;
+    var games = ui.games || ui.features.indexOf('games') < 0 ? Promise.resolve(ui.games) :
+      ui.api('/api/games/list').then(function (l) { ui.games = l; return l; }).catch(function () { return null; });
+    Promise.all([ui.api('/api/drive/source'), games]).then(function (r) {
+      ['df0', 'df1'].forEach(function (k, d) {
+        var s = r[0][k] || {};
+        art[d] = {};
+        var g = AppLogic.gameForDisk(r[1], s.stick);
+        if (g) {
+          art[d] = { url: g.cover ? AppLogic.fileUrl(g.cover) : '', go: function () { ui.go('games', g); } };
+        } else if (s.nas && ui.davList) {
+          var dir = AppLogic.nasFolder(s.nas);
+          art[d] = { url: '', go: function () { ui.davOpen(dir); } };
+          ui.davList(dir).then(function (l) {
+            var plan = AppLogic.diskPlan(l.files);
+            if (plan.cover) art[d].url = ui.davFile((dir === '/' ? '' : dir) + '/' + plan.cover);
+            if (ui.tab === 'drives') ui.render();
+          }).catch(function () {});
+        }
+      });
+      if (ui.tab === 'drives') ui.render();
+    }).catch(function () { srcKey = ''; });
+  }
+
+  function sw(on) { return '<button class="sw' + (on ? ' on' : '') + '" aria-pressed="' + (on ? 'true' : 'false') + '"></button>'; }
+  function setRow(label, sub, on, fn) {
+    var r = ui.h('<div class="row set"><div><span class="t">' + ui.esc(label) + '</span><small>' + ui.esc(sub) +
+      '</small></div>' + sw(on) + '</div>');
+    r.querySelector('.sw').onclick = fn;
+    return r;
+  }
+  function actRow(label, sub, fn) {
+    var r = ui.h('<div class="row"><div><span class="t">' + ui.esc(label) + '</span><small>' + ui.esc(sub) + '</small></div><span class="v">›</span></div>');
+    r.onclick = fn;
+    return r;
+  }
+  function n(id) { return id === 'DF1' ? 1 : 0; }
+
+  function upload(drive, file) { ui.beforeLoad(drive, function () { send(drive, file); }); }
+  function send(drive, file) {
+    var fd = new FormData();
+    fd.append('file', file, file.name);
+    ui.toast(ui.t('loading'));
+    fetch('/upload?drive=' + drive, { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (j) { if (!r.ok) throw new Error(j.err || j.error || r.status); });
+    }).then(function () { ui.toast(ui.t('loaded', ui.driveName(drive))); ui.refresh(); }).catch(ui.fail);
+  }
+
+  ui.views.drives = function (view) {
+    var st = ui.status || {};
+    var stick = ui.features.indexOf('storage:usb') >= 0;
+    findArt();
+    ui.driveCards().forEach(function (c) {
+      var d = n(c.id);
+      var a = c.loaded ? art[d] : {};
+      var el = ui.h('<div class="card drive' + (c.loaded ? ' in' : '') + '">' +
+        (c.loaded ? '<div class="thumb">' + (a.url ? '<img alt="" src="' + ui.esc(a.url) + '">' : '') + '</div>' : '') +
+        '<div><div class="cap">' + ui.esc(c.label) + '</div>' +
+        '<div class="name' + (a.go ? ' link' : '') + '">' + ui.esc(c.name) + (a.go ? ' ›' : '') + '</div><div class="dim">' +
+        ui.esc(c.dimmed ? c.reason : c.line) + '</div></div></div>');
+      if (a.go) {
+        el.querySelector('.thumb').onclick = a.go;
+        el.querySelector('.name').onclick = a.go;
+      }
+      if (c.loaded) {
+        var b = ui.h('<button class="btn danger">' + ui.esc(ui.t('eject')) + '</button>');
+        b.onclick = function () {
+          ui.confirm(ui.t('eject_q', c.name), ui.t('eject_s', c.label), ui.t('eject'), function () {
+            ui.post(d ? '/eject?drive=1' : '/eject').then(ui.refresh).catch(ui.fail);
+          });
+        };
+        el.appendChild(b);
+      }
+      view.appendChild(el);
+      if (ui.features.indexOf('wp') >= 0) view.appendChild(setRow(ui.t('wp') + ' ' + c.label, ui.t('wp_s'), c.wp, function () {
+        ui.post('/api/disk/wp?' + ui.q({ drive: d, on: c.wp ? 0 : 1 })).then(ui.refresh).then(function () { ui.render(); }).catch(ui.fail);
+      }));
+      if (stick) view.appendChild(actRow(ui.t('blank'), ui.t('blank_s', c.label), function () {
+        ui.beforeLoad(d, function () {
+          ui.post('/api/usb/blank?drive=' + d).then(function () { ui.toast(ui.t('loaded', c.label)); ui.refresh(); }).catch(ui.fail);
+        });
+      }));
+      var any = ui.features.indexOf('images:any') >= 0;   // a Webby dongle takes any image FlashFloppy reads (ADF, DSK, IMG, HFE...)
+      var pick = ui.h('<input type="file"' + (any ? '' : ' accept=".adf,.ADF"') + ' class="hidden">');
+      pick.onchange = function () { if (pick.files[0]) upload(d, pick.files[0]); };
+      view.appendChild(pick);
+      view.appendChild(actRow(ui.t('upload') + ' → ' + c.label, any ? ui.t('up_any', Math.round(((ui.status || {}).max || 0) / 1024)) : 'ADF, 880 KB',
+        function () { pick.click(); }));
+      if (ui.features.indexOf('testdisk') >= 0) view.appendChild(actRow(ui.t('testdisk'), ui.t('testdisk_s'), function () {
+        ui.beforeLoad(d, function () { ui.post('/api/testdisk').then(function () { ui.toast(ui.t('loaded', c.label)); ui.refresh(); }).catch(ui.fail); });
+      }));
+      view.appendChild(ui.h('<div class="lbl"></div>'));
+    });
+    if ('df0_on' in st) {   // OMEGA-Floppy (DF0 off): the DF0 switch; off shows DF1 only
+      var on0 = st.df0_on !== false;
+      view.appendChild(setRow(ui.t('df0_on'), ui.t('df0_on_s'), on0, function () {
+        ui.post('/api/df0?on=' + (on0 ? 0 : 1)).then(function (r) {
+          if (r && 'df0' in r && ui.info) ui.info.df0_on = r.df0;
+          if (r && r.next) ui.toast(r.next); return ui.refresh(); })
+          .then(function () { ui.render(); }).catch(ui.fail);
+      }));
+    }
+    if (ui.features.indexOf('df1') >= 0 || (st.df1 && 'on' in st.df1)) {
+      var on = !!(st.df1 && st.df1.on);
+      view.appendChild(setRow(ui.t('df1_on'), ui.t('df1_on_s'), on, function () {
+        ui.post('/api/df1?on=' + (on ? 0 : 1)).then(function (r) { if (r && r.next) ui.toast(r.next); return ui.refresh(); })
+          .then(function () { ui.render(); }).catch(ui.fail);
+      }));
+    }
+  };
+  ui.views.drives.live = true;
+})(UI);
+// Games: the games on the stick as cover tiles (covers load as they come into view), a search, and
+// a game's page: cover, notes, its disks, where each one is, and "Load into" the drives this device has.
+(function (ui) {
+  'use strict';
+  var L = AppLogic;
+  var search = '';
+  var favOnly = false;
+
+  // A load from the stick runs on the device: /status usb.job says how far (percent) until done; a job of the disk's
+  // folder, so the game's title bar fills while it runs.
+  ui.loadFromStick = function (path, drive) { ui.beforeLoad(drive, function () { stickLoad(path, drive); }); };
+  function stickLoad(path, drive) {
+    if (!ui.jobStart(path.slice(0, path.lastIndexOf('/')), 'load', [path], [ui.driveName(drive)])) return;
+    ui.postJob('/api/usb/load?' + ui.q({ path: path, drive: drive }), 30000).then(function () {
+      var tries = 0;
+      (function wait() {
+        ui.api('/status').then(function (s) {
+          var j = s.usb && s.usb.job;
+          if (j && j.state === 'done') { ui.jobSet({ done: 1, state: 'ok' }); ui.refresh(); return; }
+          if (j && j.state === 'error') { ui.jobSet({ state: 'fail', error: j.error }); return; }
+          if (j && j.percent) ui.jobSet({ part: j.percent });
+          if (++tries < 120) setTimeout(wait, 1000); else ui.jobSet({ state: 'fail', error: ui.t('busy_try') });
+        }).catch(function () { if (++tries < 120) setTimeout(wait, 1000); else ui.jobSet({ state: 'fail', error: ui.t('busy_try') }); });
+      })();
+    }).catch(function (e) { ui.jobSet({ state: 'fail', error: ui.errText(e) }); });
+  }
+
+  function initials(title) {
+    return ui.esc(title.split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w[0]; }).join('').toUpperCase());
+  }
+
+  function tiles(view) {
+    var input = ui.h('<input class="input search" type="search" placeholder="' + ui.esc(ui.t('search')) + '">');
+    input.value = search;
+    var lbl = ui.h('<div class="lbl"></div>');
+    var chip = ui.h('<button class="chip' + (favOnly ? ' on' : '') + '">★ ' + ui.esc(ui.t('favs')) + '</button>');
+    chip.onclick = function () { favOnly = !favOnly; chip.className = 'chip' + (favOnly ? ' on' : ''); fill(); };
+    var grid = ui.h('<div class="grid"></div>');
+    function fill() {
+      var list = L.gameTiles(ui.games, search).filter(function (g) { return !favOnly || ui.isFav(L.favKey(g)); });
+      lbl.textContent = ui.t('games_n', list.length);
+      grid.innerHTML = '';
+      if (!list.length && favOnly) grid.appendChild(ui.h('<div class="empty">' + ui.esc(ui.t('no_favs')) + '</div>'));
+      list.forEach(function (g) {
+        var p = L.program(g, ui.status, ui.features);
+        var where = p.inDrive.filter(Boolean)[0];
+        var n = g.disks.length;
+        var el = ui.h('<div class="tile' + (where ? ' in' : '') + '" role="button" tabindex="0"><div class="pic">' + initials(g.title) +
+          (g.cover ? '<img loading="lazy" alt="" src="' + ui.esc(p.coverUrl) + '">' : '') +
+          (where ? '<em>' + where + '</em>' : '') + '</div><div class="tt"><div>' + ui.esc(g.title) +
+          '<small>' + ui.esc(n === 1 ? ui.t('disk_1') : ui.t('disks_n', n)) + '</small></div></div></div>');
+        var img = el.querySelector('img');
+        if (img) img.onerror = function () { img.remove(); };
+        el.onclick = function () { ui.go('games', g); };
+        el.querySelector('.tt').appendChild(ui.star(L.favKey(g)));   // in the bar under the picture
+        grid.appendChild(el);
+      });
+    }
+    input.oninput = function () { search = input.value; fill(); };
+    view.appendChild(input);
+    view.appendChild(chip);
+    view.appendChild(lbl);
+    view.appendChild(grid);
+    fill();
+  }
+
+  function page(view, g) {
+    var p = L.program(g, ui.status, ui.features);
+    var cur = Math.max(0, p.inDrive.indexOf('DF0'));
+    var top = ui.h('<div class="bar2"><button class="btn">‹ ' + ui.esc(ui.t('tab_games')) + '</button><h2>' + ui.esc(g.title) +
+      '<small></small></h2></div>');
+    top.querySelector('button').onclick = function () { ui.go('games'); };
+    top.appendChild(ui.star(L.favKey(g)));
+    ui.jobBind(top, g.folder, top.querySelector('small'));   // fills while a disk of this game loads
+    view.appendChild(top);
+    var wrap = ui.h('<div class="prog"><div class="cover">' + (g.cover ? '<img alt="" src="' + ui.esc(p.coverUrl) + '">' : '') +
+      '</div><div class="info"></div></div>');
+    var info = wrap.querySelector('.info');
+    var diskRow = ui.h('<div class="btns"></div>');
+    var where = ui.h('<div class="where"></div>');
+    var acts = ui.h('<div class="btns"></div>');
+    function draw() {
+      p = L.program(g, ui.status, ui.features);
+      diskRow.innerHTML = '';
+      if (p.disks.length > 1) {
+        var prev = ui.h('<button class="btn">‹</button>'), next = ui.h('<button class="btn">›</button>');
+        prev.disabled = cur === 0;
+        next.disabled = cur === p.disks.length - 1;
+        prev.onclick = function () { cur--; draw(); };
+        next.onclick = function () { cur++; draw(); };
+        diskRow.appendChild(prev);
+        diskRow.appendChild(ui.h('<div class="btn" style="flex:3">' + ui.esc(ui.t('disk_n_of', cur + 1, p.disks.length)) + '</div>'));
+        diskRow.appendChild(next);
+      }
+      where.textContent = (p.inDrive[cur] ? ui.t('disk_in', cur + 1, p.inDrive[cur]) : p.names[cur]) +
+        (p.df0Only ? ' · ' + ui.t('df0_only') : '');
+      acts.innerHTML = '';
+      p.targets.forEach(function (id) {
+        var here = p.inDrive[cur] === id;
+        var b = ui.h('<button class="btn ' + (here ? 'out' : 'primary') + '">' + ui.esc(here ? ui.t('in_drive', id) : 'Load ' + id) + '</button>');
+        b.disabled = here;
+        b.onclick = function () { ui.loadFromStick(p.disks[cur], id === 'DF1' ? 1 : 0); };
+        acts.appendChild(b);
+      });
+    }
+    info.appendChild(diskRow);
+    info.appendChild(where);
+    info.appendChild(acts);
+    if (g.nfo) {
+      var nfo = ui.h('<div class="card"><pre class="nfo"></pre></div>');
+      info.appendChild(nfo);
+      fetch(p.nfoUrl).then(function (r) { return r.ok ? r.text() : ''; }).then(function (t) { nfo.querySelector('pre').textContent = t; });
+    }
+    if (g.manual) info.appendChild(ui.h('<a class="btn" target="_blank" href="' + ui.esc(p.manualUrl) + '">' + ui.esc(ui.t('manual')) + '</a>'));
+    view.appendChild(wrap);
+    draw();
+    ui.views.games.redraw = draw;
+  }
+
+  ui.views.games = function (view, sub) {
+    ui.views.games.redraw = null;
+    if (sub) { page(view, sub); return; }
+    if (ui.games) tiles(view);
+    else view.appendChild(ui.h('<div class="empty">' + ui.esc(ui.t('loading')) + '</div>'));
+    ui.api('/api/games/list').then(function (list) {
+      var first = !ui.games;
+      ui.games = list;
+      if (ui.tab === 'games' && !ui.sub && first) ui.render();
+    }).catch(function (e) {
+      if (ui.tab !== 'games' || ui.sub) return;
+      view.innerHTML = '<div class="empty">' + ui.esc(e.code === 'no_stick' ? ui.t('no_stick') : ui.t('failed', e.message)) + '</div>';
+    });
+  };
+})(UI);
+// Files: the stick's folders and disks: open a folder, load a disk, rename, move, a new folder, an
+// upload, and delete (asked first). The stick's listing (/api/usb/list) shows folders and ADFs.
+(function (ui) {
+  'use strict';
+  var L = AppLogic;
+  var path = '/usb';
+
+  function ask(title, label, value, fn) {
+    var input = ui.h('<input class="input">');
+    input.value = value || '';
+    ui.sheet(title, '', [{ label: ui.t('cancel') }, { label: label, cls: 'primary', fn: function () { fn(input.value.trim()); } }], input);
+    setTimeout(function () { input.focus(); }, 50);
+  }
+  function done(msg) { return function () { if (msg) ui.toast(msg); ui.render(); }; }
+
+  function fileSheet(name) {
+    var full = path + '/' + name;
+    var b = [{ label: ui.t('cancel') }];
+    ['DF0', 'DF1'].forEach(function (id) {
+      var st = ui.status || {};   // the drives as the last /status has them (the features are read once)
+      if (id === 'DF1' && !(st.df1 && st.df1.on)) return;
+      if (id === 'DF0' && st.df0_on === false) return;   // DF0 off: DF1 only
+      b.push({ label: 'Load ' + id, cls: 'primary', fn: function () { ui.loadFromStick(full, id === 'DF1' ? 1 : 0); } });
+    });
+    var more = ui.h('<div class="btns"></div>');
+    var favRow = ui.h('<div class="row set"><div><span class="t">' + ui.esc(ui.t('fav')) + '</span></div></div>');
+    favRow.appendChild(ui.star(full));
+    more.appendChild(favRow);
+    [['contents', function () { contents(full, name); }], ['rename', function () {
+      ask(ui.t('rename'), ui.t('save'), name, function (n) {
+        if (!n) return;
+        if (!/\.adf$/i.test(n)) n += '.adf';
+        ui.post('/api/usb/move?' + ui.q({ from: full, to: path + '/' + n })).then(done(ui.t('saved'))).catch(ui.fail);
+      });
+    }], ['move', function () {
+      ask(ui.t('move_to'), ui.t('move'), path, function (dir) {
+        if (!dir) return;
+        ui.post('/api/usb/move?' + ui.q({ from: full, to: dir.replace(/\/+$/, '') + '/' + name })).then(done(ui.t('saved'))).catch(ui.fail);
+      });
+    }], ['delete', function () {
+      ui.confirm(ui.t('delete_q', name), ui.t('delete_s'), ui.t('delete'), function () {
+        ui.post('/api/usb/delete?' + ui.q({ path: full })).then(done()).catch(ui.fail);
+      });
+    }]].forEach(function (a) {
+      var el = ui.h('<button class="btn' + (a[0] === 'delete' ? ' danger' : '') + '">' + ui.esc(ui.t(a[0])) + '</button>');
+      el.onclick = function () { ui.close(); a[1](); };
+      more.appendChild(el);
+    });
+    ui.sheet(name, '', b, more);
+  }
+
+  // What is on a disk (AmigaDOS): read whole from the stick, then its folders and files (AppLogic.adfDir).
+  function tree(entries) {
+    var ul = ui.h('<ul class="tree"></ul>');
+    entries.forEach(function (e) {
+      var li = ui.h('<li>' + (e.dir ? '▸ ' : '') + ui.esc(e.name) + (e.dir ? '' : '<small>' + e.size + ' B</small>') + '</li>');
+      if (e.dir && e.entries.length) li.appendChild(tree(e.entries));
+      ul.appendChild(li);
+    });
+    return ul;
+  }
+  function contents(full, name) {
+    ui.toast(ui.t('reading'));
+    fetch('/api/usb/file?' + ui.q({ path: full })).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.arrayBuffer();
+    }).then(function (buf) {
+      var d = L.adfDir(buf);
+      var box = ui.h('<div class="scroll"></div>');
+      box.appendChild(d.entries.length ? tree(d.entries) : ui.h('<div class="empty">' + ui.esc(ui.t('empty_folder')) + '</div>'));
+      ui.sheet(d.name || name, d.kind, [{ label: ui.t('back') }], box);
+    }).catch(ui.fail);
+  }
+
+  function upload(file) {
+    var fd = new FormData();
+    fd.append('file', file, file.name);
+    ui.toast(ui.t('loading'));
+    fetch('/api/usb/upload?' + ui.q({ path: path }), { method: 'POST', body: fd }).then(function (r) {
+      return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || r.status); });
+    }).then(done(ui.t('uploaded'))).catch(ui.fail);
+  }
+
+  ui.views.files = function (view) {
+    var cr = ui.h('<div class="crumbs"></div>');
+    L.crumbs(path).forEach(function (c, i) {
+      if (i) cr.appendChild(ui.h('<span class="dim">/</span>'));
+      var b = ui.h('<button>' + ui.esc(c.name) + '</button>');
+      b.onclick = function () { path = c.path; ui.render(); };
+      cr.appendChild(b);
+    });
+    view.appendChild(cr);
+    var tools = ui.h('<div class="btns" style="margin-bottom:16px"></div>');
+    var pick = ui.h('<input type="file" class="hidden">');
+    pick.onchange = function () { if (pick.files[0]) upload(pick.files[0]); };
+    var up = ui.h('<button class="btn">' + ui.esc(ui.t('upload')) + '</button>');
+    up.onclick = function () { pick.click(); };
+    var mk = ui.h('<button class="btn">' + ui.esc(ui.t('new_folder')) + '</button>');
+    mk.onclick = function () {
+      ask(ui.t('folder_name'), ui.t('save'), '', function (n) {
+        if (n) ui.post('/api/usb/mkdir?' + ui.q({ path: path + '/' + n })).then(done()).catch(ui.fail);
+      });
+    };
+    tools.appendChild(up);
+    tools.appendChild(mk);
+    tools.appendChild(pick);
+    view.appendChild(tools);
+    var list = ui.h('<div><div class="empty">' + ui.esc(ui.t('loading')) + '</div></div>');
+    view.appendChild(list);
+    ui.api('/api/usb/list?' + ui.q({ path: path })).then(function (l) {
+      list.innerHTML = '';
+      if (!l.dirs.length && !l.adfs.length) {
+        var e = ui.h('<div class="empty">' + ui.esc(ui.t('empty_folder')) + '</div>');
+        if (path !== '/usb') {
+          var del = ui.h('<button class="btn danger">' + ui.esc(ui.t('delete')) + '</button>');
+          del.onclick = function () {
+            ui.confirm(ui.t('delete_q', path.split('/').pop()), ui.t('delete_s'), ui.t('delete'), function () {
+              ui.post('/api/usb/delete?' + ui.q({ path: path })).then(function () { path = path.replace(/\/[^/]*$/, ''); ui.render(); }).catch(ui.fail);
+            });
+          };
+          e.appendChild(ui.h('<br>'));
+          e.appendChild(del);
+        }
+        list.appendChild(e);
+      }
+      l.dirs.forEach(function (d) {
+        var r = ui.h('<div class="row"><div><span class="t">' + ui.esc(d) + '</span></div><span class="v">›</span></div>');
+        r.onclick = function () { path = path + '/' + d; ui.render(); };
+        list.appendChild(r);
+      });
+      l.adfs.forEach(function (f) {
+        var r = ui.h('<div class="row"><div><span class="t">' + (ui.isFav(path + '/' + f.name) ? '★ ' : '') + ui.esc(f.name) +
+          '</span><small>880 KB</small></div><span class="v">⋯</span></div>');
+        r.onclick = function () { fileSheet(f.name); };
+        list.appendChild(r);
+      });
+    }).catch(function (e) {
+      list.innerHTML = '<div class="empty">' + ui.esc(e.code === 'no_stick' ? ui.t('no_stick') : ui.t('failed', e.message)) + '</div>';
+    });
+  };
+})(UI);
+// WebDAV: browse the NAS. A big folder gets a letter bar and a search; each game
+// folder in view shows its disks (fetched one folder at a time, only for the rows in view) and DF0 / DF0+DF1 to load
+// it straight away. Lists are kept in the page for the session (and in the OMEGA-Floppy for 5 minutes); Refresh asks the
+// NAS again. A folder with a cover and notes shows them; for a disk: load it into a drive, or keep it on the stick.
+(function (ui) {
+  'use strict';
+  var L = AppLogic;
+  var path = '/';
+  var letter = '';
+  var search = '';
+  var lists = {};      // path -> /api/dav/list's reply, for this session
+  var gen = 0;         // a newer view stops the older one's lookups
+  function isAdf(n) { return /\.adf$/i.test(n); }
+  function join(dir, name) { return (dir === '/' ? '' : dir) + '/' + name; }
+  function davFile(p) { return '/api/dav/file?path=' + encodeURIComponent(p); }
+
+  function list(p, fresh) {
+    if (!fresh && lists[p]) return Promise.resolve(lists[p]);
+    return ui.api('/api/dav/list?' + ui.q(fresh ? { path: p, fresh: 1 } : { path: p })).then(function (l) { lists[p] = l; return l; });
+  }
+
+  // Disks of the NAS folder dir into drives (0, 1), one after the other, as one job: the questions first (a disk that
+  // would lose the Amiga's writes), then the folder's row, its page and each disk's row fill until every disk is in.
+  function loadDisks(dir, disks, drives) {
+    (function ask(i) {
+      if (i < drives.length) { ui.beforeLoad(drives[i], function () { ask(i + 1); }); return; }
+      if (!ui.jobStart(dir, 'load', disks, drives.map(ui.driveName))) return;
+      (function next(k) {
+        if (k >= disks.length) { ui.jobSet({ state: 'ok' }); ui.refresh(); return; }
+        ui.postJob('/api/dav/load?' + ui.q({ path: join(dir, disks[k]), drive: drives[k] }))
+          .then(function () { ui.jobSet({ done: k + 1 }); ui.refresh(); next(k + 1); })
+          .catch(function (e) { ui.jobSet({ state: 'fail', error: ui.errText(e) }); });
+      })(0);
+    })(0);
+  }
+  // Disks of a NAS folder onto the stick, one after the other (each with the folder's cover and notes), as one job; one
+  // already there is passed over.
+  function keepDisks(dir, disks) {
+    if (!ui.jobStart(dir, 'keep', disks)) return;
+    (function next(i) {
+      if (i >= disks.length) { ui.jobSet({ state: 'ok' }); ui.games = null; return; }
+      ui.postJob('/api/dav/keep?' + ui.q({ path: join(dir, disks[i]) })).then(function () { ui.jobSet({ done: i + 1 }); next(i + 1); })
+        .catch(function (e) {
+          if (e.code === 'exists') { ui.jobSet({ done: i + 1 }); next(i + 1); return; }
+          ui.jobSet({ state: 'fail', error: ui.errText(e) });
+        });
+    })(0);
+  }
+  // A game folder: disk 1 into DF0, and with both: disk 2 into DF1.
+  function loadGame(dir, plan, both) {
+    if (both && plan.disks[1]) loadDisks(dir, plan.disks.slice(0, 2), [0, 1]);
+    else loadDisks(dir, [plan.disks[0]], [off0() ? 1 : 0]);
+  }
+
+  // DF0 off (OMEGA-Floppy next to a real DF0): one drive, DF1; no DF0 and no DF0+DF1
+  function off0() { return (ui.status || {}).df0_on === false; }
+
+  function diskSheet(name) {
+    var full = join(path, name);
+    var b = [{ label: ui.t('cancel') }];
+    ['DF0', 'DF1'].forEach(function (id) {
+      if (id === 'DF1' && !((ui.status || {}).df1 || {}).on) return;   // as the last /status has it
+      if (id === 'DF0' && off0()) return;
+      b.push({ label: 'Load ' + id, cls: 'primary', fn: function () { loadDisks(path, [name], [id === 'DF1' ? 1 : 0]); } });
+    });
+    if (ui.features.indexOf('storage:usb') >= 0) b.push({ label: ui.t('keep'), keep: true, fn: function () {
+      var all = (lists[path] ? L.diskPlan(lists[path].files).disks : [name]);
+      if (all.length < 2) { ui.close(); keepDisks(path, [name]); return; }
+      ui.sheet(ui.t('keep'), name, [{ label: ui.t('cancel') }, { label: ui.t('keep_one'), fn: function () { keepDisks(path, [name]); } },
+        { label: ui.t('keep_game', all.length), cls: 'primary', fn: function () { keepDisks(path, all); } }]);
+    } });
+    ui.sheet(name, '880 KB', b);
+  }
+
+  // A game folder's row: its name opens it; its disks show when known; DF0 and (from two disks) DF0+DF1 load it.
+  function gameRow(dir, name, lookups) {
+    var r = ui.h('<div class="row"><div><span class="t">' + ui.esc(name) + '</span><small>…</small></div>' +
+      '<span class="btns" style="flex:none"></span></div>');
+    var small = r.querySelector('small'), btns = r.querySelector('.btns');
+    r.insertBefore(ui.star(L.favKey(null, join(dir, name))), r.firstChild);
+    ui.jobBind(r, join(dir, name), small);
+    r.onclick = function () { path = join(dir, name); letter = ''; search = ''; ui.render(); };
+    lookups.push(function () {
+      return list(join(dir, name)).then(function (l) {
+        var plan = L.diskPlan(l.files);
+        if (!plan.disks.length) { small.textContent = l.dirs.length ? l.dirs.length + ' ›' : ''; ui.jobText(small); return; }
+        var only = L.df0Only(name);
+        small.textContent = (plan.disks.length === 1 ? ui.t('disk_1') : ui.t('disks_n', plan.disks.length)) +
+          (only ? ' · ' + ui.t('df0_only') : '');
+        ui.jobText(small);
+        var b0 = ui.h('<button class="btn">' + (off0() ? 'DF1' : 'DF0') + '</button>');
+        b0.onclick = function (e) { e.stopPropagation(); loadGame(join(dir, name), plan, false); };
+        btns.appendChild(b0);
+        if (plan.disks.length > 1 && ui.features.indexOf('df1') >= 0 && !only && !off0()) {
+          var b01 = ui.h('<button class="btn primary">DF0+DF1</button>');
+          b01.onclick = function (e) { e.stopPropagation(); loadGame(join(dir, name), plan, true); };
+          btns.appendChild(b01);
+        }
+      }).catch(function () { small.textContent = ''; });
+    });
+    return r;
+  }
+
+  // The rows in view look up their disks one folder at a time; a newer view stops this one.
+  function lookUp(lookups, mine) {
+    (function next(i) {
+      if (i >= lookups.length || mine !== gen) return;
+      lookups[i]().then(function () { next(i + 1); });
+    })(0);
+  }
+
+  function folder(body, l, s) {
+    var dirs = l.dirs, big = dirs.length > 30;
+    var cr = ui.h('<div class="crumbs"></div>');
+    L.crumbs(path).forEach(function (c, i) {
+      if (i > 0) cr.appendChild(ui.h('<span class="dim">/</span>'));
+      var b = ui.h('<button>' + ui.esc(c.name === '/' ? s.host : c.name) + '</button>');
+      b.onclick = function () { path = c.path; letter = ''; search = ''; ui.render(); };
+      cr.appendChild(b);
+    });
+    var again = ui.h('<button>↻ ' + ui.esc(ui.t('refresh')) + '</button>');
+    again.onclick = function () { list(path, true).then(function () { ui.render(); }).catch(ui.fail); };
+    cr.appendChild(again);
+    body.appendChild(cr);
+    var plan = L.diskPlan(l.files);
+    if (plan.cover || plan.nfo) {
+      var card = ui.h('<div class="prog" style="margin-bottom:16px">' + (plan.cover ? '<div class="cover"><img alt="" src="' +
+        ui.esc(davFile(join(path, plan.cover))) + '"></div>' : '') + '<div class="info"><pre class="nfo"></pre></div></div>');
+      body.appendChild(card);
+      if (plan.nfo) fetch(davFile(join(path, plan.nfo))).then(function (r) { return r.ok ? r.text() : ''; })
+        .then(function (t) { card.querySelector('pre').textContent = t; });
+    }
+    if (plan.disks.length) {
+      var acts = ui.h('<div class="btns" style="margin-bottom:16px"></div>');
+      var a0 = ui.h('<button class="btn primary">' + (off0() ? 'DF1' : 'DF0') + '</button>');
+      a0.onclick = function () { loadGame(path, plan, false); };
+      acts.appendChild(a0);
+      if (plan.disks.length > 1 && ui.features.indexOf('df1') >= 0 && !L.df0Only(path.split('/').pop()) && !off0()) {
+        var a01 = ui.h('<button class="btn primary">DF0+DF1</button>');
+        a01.onclick = function () { loadGame(path, plan, true); };
+        acts.appendChild(a01);
+      }
+      if (ui.features.indexOf('storage:usb') >= 0) {
+        var ka = ui.h('<button class="btn">' + ui.esc(ui.t('keep_all')) + '</button>');
+        ka.onclick = function () { keepDisks(path, plan.disks); };
+        acts.appendChild(ka);
+      }
+      body.appendChild(acts);
+      var jl = ui.h('<div class="jobline"><span class="t"></span></div>');   // the whole job, under the buttons
+      body.appendChild(ui.jobBind(jl, path, jl.firstChild, null, true));
+    }
+    var rows = ui.h('<div></div>');
+    if (big) {
+      var input = ui.h('<input class="input search" type="search" placeholder="' + ui.esc(ui.t('search')) + '">');
+      input.value = search;
+      var bar = ui.h('<div class="crumbs letters"></div>');
+      var ls = ['★'].concat(L.letters(dirs));
+      if (!letter || ls.indexOf(letter) < 0) letter = ls[1] || '';
+      ls.forEach(function (c) {
+        var b = ui.h('<button' + (c === letter && !search ? ' class="on"' : '') + '>' + c + '</button>');
+        b.onclick = function () { letter = c; search = ''; ui.render(); };
+        bar.appendChild(b);
+      });
+      var t;
+      input.oninput = function () { search = input.value; clearTimeout(t); t = setTimeout(fill, 200); };
+      body.appendChild(input);
+      body.appendChild(bar);
+    }
+    body.appendChild(rows);
+    function fill() {
+      var me = ++gen;
+      rows.innerHTML = '';
+      var lookups = [];
+      var show = big ? (letter === '★' && !search ? dirs.filter(function (d) { return ui.isFav(L.favKey(null, join(path, d))); })
+        : L.pickRows(dirs, letter, search)) : dirs;
+      if (!show.length && !l.files.length) rows.appendChild(ui.h('<div class="empty">' + ui.esc(ui.t(letter === '★' ? 'no_favs' : 'empty_folder')) + '</div>'));
+      show.forEach(function (d) { rows.appendChild(gameRow(path, d, lookups)); });
+      l.files.filter(function (f) { return isAdf(f.name); }).forEach(function (f) {
+        var r = ui.h('<div class="row"><div><span class="t">' + ui.esc(f.name) + '</span><small>' +
+          Math.round(f.size / 1024) + ' KB</small></div><span class="v">⋯</span></div>');
+        r.onclick = function () { diskSheet(f.name); };
+        ui.jobBind(r, path, r.querySelector('small'), f.name);
+        rows.appendChild(r);
+      });
+      lookUp(lookups, me);
+    }
+    fill();
+  }
+
+  // For the drive cards: a NAS folder's list (kept), a file's URL, and opening a folder here.
+  ui.davList = list;
+  ui.davFile = davFile;
+  ui.davOpen = function (dir) { path = dir || '/'; letter = ''; search = ''; ui.go('webdav'); };
+
+  ui.views.webdav = function (view) {
+    gen++;   // a lookup of the view before stops
+    var body = ui.h('<div><div class="empty">' + ui.esc(ui.t('loading')) + '</div></div>');
+    view.appendChild(body);
+    ui.api('/api/dav/status').then(function (s) {
+      if (!s.enabled || !s.host) {
+        body.innerHTML = '';
+        var e = ui.h('<div class="empty">' + ui.esc(ui.t('dav_off')) + '<br></div>');
+        var go = ui.h('<button class="btn primary">' + ui.esc(ui.t('dav_setup')) + '</button>');
+        go.onclick = function () { ui.go('more', 'webdav'); };
+        e.appendChild(go);
+        body.appendChild(e);
+        return;
+      }
+      return list(path).then(function (l) {
+        body.innerHTML = '';
+        folder(body, l, s);
+      });
+    }).catch(function (e) {
+      body.innerHTML = '<div class="empty">' + ui.esc(e.code === 'motor' ? ui.t('busy_try') : ui.t('dav_fail', e.message)) + '</div>';
+    });
+  };
+})(UI);
+// More: settings (language, skin, WebDAV, home Wi-Fi), system (firmware, restart) and the fleet.
+// A setting is a row with a value or a switch; an action is a button; a restart is asked first.
+(function (ui) {
+  'use strict';
+  var L = AppLogic;
+
+  function row(label, value, fn) {
+    var r = ui.h('<div class="row' + (fn ? '' : ' set') + '"><div><span class="t">' + ui.esc(label) + '</span></div><span class="v">' +
+      ui.esc(value || '') + (fn ? ' ›' : '') + '</span></div>');
+    if (fn) r.onclick = fn;
+    return r;
+  }
+  function field(label, type, value, ph) {
+    var w = ui.h('<label style="display:block;margin-bottom:8px"><span class="dim" style="font-size:var(--fs-s)">' + ui.esc(label) +
+      '</span><input class="input" type="' + type + '"></label>');
+    var i = w.querySelector('input');
+    i.value = value == null ? '' : value;
+    if (ph) i.placeholder = ph;
+    return { el: w, input: i };
+  }
+  function back(view, title) {
+    var top = ui.h('<div class="bar2"><button class="btn">‹ ' + ui.esc(ui.t('tab_more')) + '</button><h2>' + ui.esc(title) + '</h2></div>');
+    top.querySelector('button').onclick = function () { ui.go('more'); };
+    view.appendChild(top);
+  }
+
+  function skinPage(view) {
+    back(view, ui.t('skin'));
+    var cur = ui.h('<div class="lbl"></div>');
+    view.appendChild(cur);
+    ui.api('/api/skin').then(function (s) { cur.textContent = s.name; });
+    function choose(name, tokens) {
+      ui.api('/api/skin', { method: 'POST', body: JSON.stringify({ name: name, tokens: tokens }) }).then(function (s) {
+        ui.applySkin(s.tokens);
+        try { localStorage.setItem('fd_skin', JSON.stringify(s.tokens)); } catch (e) { /* private window */ }
+        cur.textContent = s.name;
+        ui.toast(ui.t('saved'));
+      }).catch(ui.fail);
+    }
+    L.skinPresets().forEach(function (p) {
+      var r = ui.h('<div class="row"><div><span class="t">' + ui.esc(p.name) + '</span></div>' +
+        '<span style="display:flex;gap:4px"></span></div>');
+      var sw = r.lastChild;
+      ['card', 'bar', 'accent', 'txt'].forEach(function (k) {
+        var c = document.createElement('i');
+        c.style.cssText = 'width:18px;height:18px;border-radius:4px;border:1px solid var(--line)';
+        c.style.background = p.tokens[k];
+        sw.appendChild(c);
+      });
+      r.onclick = function () { choose(p.name, p.tokens); };
+      view.appendChild(r);
+    });
+    var pick = ui.h('<input type="file" accept=".gts,.json" class="hidden">');
+    pick.onchange = function () {
+      var f = pick.files[0];
+      if (!f) return;
+      f.arrayBuffer().then(function (buf) {
+        var s = L.skinFromFile(buf, f.name);
+        if (!s) { ui.toast(ui.t('failed', f.name), true); return; }
+        choose(s.name, s.tokens);
+      });
+    };
+    view.appendChild(pick);
+    var up = ui.h('<button class="btn" style="width:100%;margin-top:8px">' + ui.esc(ui.t('skin_upload')) + '</button>');
+    up.onclick = function () { pick.click(); };
+    view.appendChild(up);
+  }
+
+  function davPage(view) {
+    back(view, ui.t('webdav'));
+    ui.api('/api/dav/status').then(function (s) {
+      var on = s.enabled;
+      var swRow = ui.h('<div class="row set"><div><span class="t">' + ui.esc(ui.t('dav_on')) + '</span></div><button class="sw' +
+        (on ? ' on' : '') + '"></button></div>');
+      var swb = swRow.querySelector('.sw');
+      swb.onclick = function () { on = !on; swb.className = 'sw' + (on ? ' on' : ''); };
+      view.appendChild(swRow);
+      var host = field(ui.t('dav_host'), 'text', s.host, 'nas.local'), port = field(ui.t('dav_port'), 'number', s.port);
+      var user = field(ui.t('dav_user'), 'text', s.user), pass = field(ui.t('dav_pass'), 'password', '', s.pass_set ? ui.t('pass_kept') : '');
+      var dir = field(ui.t('dav_path'), 'text', s.path, '/');
+      var https = s.https;
+      var hRow = ui.h('<div class="row set"><div><span class="t">HTTPS</span><small>' + ui.esc(ui.t('dav_https_s')) +
+        '</small></div><button class="sw' + (https ? ' on' : '') + '"></button></div>');
+      var hsw = hRow.querySelector('.sw');
+      hsw.onclick = function () { https = !https; hsw.className = 'sw' + (https ? ' on' : ''); port.input.value = https ? 443 : 80; };
+      view.appendChild(hRow);
+      [host, port, user, pass, dir].forEach(function (f) { view.appendChild(f.el); });
+      var save = ui.h('<button class="btn primary" style="width:100%">' + ui.esc(ui.t('save')) + '</button>');
+      save.onclick = function () {
+        var q = { on: on ? 1 : 0, https: https ? 1 : 0, host: host.input.value, port: port.input.value, user: user.input.value, path: dir.input.value };
+        if (pass.input.value) q.pass = pass.input.value;
+        ui.post('/api/dav/config?' + ui.q(q)).then(function (r) {
+          if (!on) ui.toast(ui.t('saved'));
+          else if (r.connected) ui.toast(ui.t('dav_ok'));
+          else ui.toast(ui.t('dav_fail', r.error), true);
+        }).catch(ui.fail);
+      };
+      view.appendChild(save);
+    }).catch(ui.fail);
+  }
+
+  function wifiPage(view) {
+    back(view, ui.t('home_wifi'));
+    var sel = ui.h('<select class="input" style="margin-bottom:8px"><option value="">…</option></select>');
+    var pw = field(ui.t('password'), 'password', '');
+    var scan = ui.h('<button class="btn" style="width:100%;margin-bottom:8px">' + ui.esc(ui.t('scan')) + '</button>');
+    scan.onclick = function () {
+      scan.disabled = true;
+      scan.textContent = ui.t('scan') + '…';
+      ui.api('/scan').then(function (j) {
+        var seen = {};
+        sel.innerHTML = '';
+        (j.networks || []).forEach(function (n) {
+          if (!n.ssid || seen[n.ssid]) return;
+          seen[n.ssid] = 1;
+          var o = document.createElement('option');
+          o.value = o.textContent = n.ssid;
+          sel.appendChild(o);
+        });
+        var known = (ui.status || {}).ssid;
+        if (seen[known]) sel.value = known;
+        if (!sel.options.length) ui.toast(ui.t('none_found'), true);
+      }).catch(ui.fail).then(function () { scan.disabled = false; scan.textContent = ui.t('scan'); });
+    };
+    var join = ui.h('<button class="btn primary" style="width:100%">' + ui.esc(ui.t('join')) + '</button>');
+    join.onclick = function () {
+      if ((ui.status || {}).loaded && ui.features.indexOf('classic') >= 0) {   // a dongle restarts to join: its RAM disk goes
+        ui.confirm(ui.t('wifi_lose_q'), ui.t('wifi_lose_s'), ui.t('join'), save);
+        return;
+      }
+      save();
+    };
+    function save() {
+      var b = new URLSearchParams();
+      b.append('ssid', sel.value);
+      b.append('pass', pw.input.value);
+      ui.api('/savewifi', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: b.toString() })
+        .then(function () { ui.toast(ui.t('wifi_saved', sel.value)); }).catch(ui.fail);
+    }
+    if ((ui.status || {}).wifi_error === 'password')
+      view.appendChild(ui.h('<p style="color:var(--danger)">' + ui.esc(ui.t('pw_wrong_s', ui.status.ssid)) + '</p>'));
+    var show = ui.h('<div class="row set"><div><span class="t">' + ui.esc(ui.t('show_pw')) + '</span></div><button class="sw"></button></div>');
+    show.lastChild.onclick = function (e) {
+      var on = pw.input.type === 'password';
+      pw.input.type = on ? 'text' : 'password';
+      e.target.className = 'sw' + (on ? ' on' : '');
+    };
+    view.appendChild(ui.h('<div class="dim" style="margin-bottom:8px">' + ui.esc(ui.t('network')) + '</div>'));
+    view.appendChild(sel);
+    view.appendChild(scan);
+    view.appendChild(pw.el);
+    view.appendChild(show);
+    view.appendChild(join);
+    scan.onclick();
+  }
+
+  function systemPage(view) {
+    back(view, ui.t('system'));
+    var s = ui.status || {}, i = ui.info || {};
+    view.appendChild(row(ui.t('firmware'), (ui.drive && ui.drive.fw) || i.firmware));
+    view.appendChild(row(ui.t('ip'), s.ip));
+    view.appendChild(row(ui.t('heap'), Math.round((i.heap_free || 0) / 1024) + ' KB'));
+    if (s.usb) view.appendChild(row(ui.t('stick'), s.usb.state === 'ready' ? s.usb.name + ' · ' + s.usb.size_mb + ' MB' : s.usb.state));
+    var d = ui.drive || {};
+    if (ui.features.indexOf('selftest') >= 0) view.appendChild(row(ui.t('head_pos'), 'cyl ' + (d.cylinder == null ? '-' : d.cylinder) + ' · head ' + (d.head == null ? '-' : d.head) +
+      (d.motor ? ' · motor' : '')));
+    if (ui.features.indexOf('selftest') >= 0) view.appendChild(row(ui.t('selftest'), ui.t('selftest_s'), function () {
+      ui.toast(ui.t('loading'));
+      ui.post('/api/drive/selftest?c=40&h=1&switch=0').then(function (r) {
+        ui.toast(ui.t('selftest') + ': ' + (r.ok === false ? ui.t('failed', r.err || '') : 'OK'), r.ok === false);
+      }).catch(ui.fail);
+    }));
+    var pick = ui.h('<input type="file" accept=".bin" class="hidden">');
+    pick.onchange = function () {
+      var f = pick.files[0];
+      if (!f) return;
+      var fd = new FormData();
+      fd.append('firmware', f, f.name);
+      ui.toast(ui.t('updating'));
+      fetch('/api/system/ota', { method: 'POST', body: fd }).then(function (r) { return r.json(); }).then(function (j) {
+        if (j.ok) ui.toast(ui.t('done_restart'));
+        else ui.toast(ui.t('failed', j.error || j.err || ''), true);
+      }).catch(ui.fail);
+    };
+    view.appendChild(pick);
+    view.appendChild(row(ui.t('fw_update'), ui.t('fw_update_s'), function () { pick.click(); }));
+    var rs = ui.h('<button class="btn danger" style="width:100%;margin-top:32px">' + ui.esc(ui.t('restart')) + '</button>');
+    rs.onclick = function () {
+      ui.confirm(ui.t('restart_q'), ui.t('restart_s'), ui.t('restart'), function () { ui.post('/api/system/reboot').catch(function () {}); });
+    };
+    view.appendChild(rs);
+  }
+
+  function fleetPage(view) {
+    back(view, ui.t('fleet'));
+    ui.api('/api/fleet').then(function (f) {
+      var others = (f.devices || []).filter(function (d) { return !d.self; });
+      if (!others.length) view.appendChild(ui.h('<div class="empty">' + ui.esc(ui.t('no_fleet')) + '</div>'));
+      others.forEach(function (d) {
+        var r = row(d.name || d.id, d.ip, function () { window.open('http://' + d.ip + '/', '_blank'); });
+        view.appendChild(r);
+      });
+    }).catch(ui.fail);
+  }
+
+  var PAGES = { skin: skinPage, webdav: davPage, wifi: wifiPage, system: systemPage, fleet: fleetPage };
+
+  ui.views.more = function (view, sub) {
+    if (sub && PAGES[sub]) { PAGES[sub](view); return; }
+    view.appendChild(ui.h('<div class="lbl">' + ui.esc(ui.t('settings')) + '</div>'));
+    var lang = ui.h('<div class="row set"><div><span class="t">' + ui.esc(ui.t('language')) + '</span></div>' +
+      '<span class="btns" style="flex:none"><button class="btn">EN</button><button class="btn">NL</button></span></div>');
+    lang.querySelectorAll('button').forEach(function (b) {
+      if (b.textContent.toLowerCase() === ui.lang) b.className = 'btn out';
+      b.onclick = function () {
+        var l = b.textContent.toLowerCase();
+        ui.post('/api/lang?l=' + l).then(function () { ui.lang = l; ui.go('more'); }).catch(ui.fail);
+      };
+    });
+    if (ui.features.indexOf('lang') >= 0) view.appendChild(lang);
+    if (ui.features.indexOf('skins') >= 0) view.appendChild(row(ui.t('skin'), '', function () { ui.go('more', 'skin'); }));
+    if (ui.features.indexOf('webdav') >= 0) view.appendChild(row(ui.t('webdav'), '', function () { ui.go('more', 'webdav'); }));
+    if (ui.features.indexOf('wifi') >= 0) view.appendChild(row(ui.t('home_wifi'), (ui.status || {}).ssid, function () { ui.go('more', 'wifi'); }));
+    if ('pace' in (ui.status || {})) {
+      var sp = ui.h('<div class="row set"><div><span class="t">' + ui.esc(ui.t('speed')) + '</span><small>' + ui.esc(ui.t('speed_s')) +
+        '</small></div><select class="input" style="width:auto;flex:none"></select></div>');
+      var list = [180, 207, 230, 260, 300, 0], now = ui.status.pace;
+      if (list.indexOf(now) < 0) list.unshift(now);
+      list.forEach(function (k) { sp.lastChild.appendChild(new Option(k ? k + ' KB/s' : 'max', k, false, k === now)); });
+      sp.lastChild.onchange = function (e) {
+        ui.post('/api/pace?kb=' + e.target.value).then(function () { ui.toast(ui.t('saved')); ui.refresh(); }).catch(ui.fail);
+      };
+      view.appendChild(sp);
+    }
+    view.appendChild(ui.h('<div class="lbl">' + ui.esc(ui.t('system')) + '</div>'));
+    view.appendChild(row(ui.t('system'), (ui.drive && ui.drive.fw) || (ui.info || {}).firmware || '', function () { ui.go('more', 'system'); }));
+    if (ui.features.indexOf('fleet') >= 0) view.appendChild(row(ui.t('fleet'), '', function () { ui.go('more', 'fleet'); }));
+    // a Webby dongle keeps its own setup page (its access point, ESP-NOW or Wi-Fi) at /classic
+    if (ui.features.indexOf('classic') >= 0) view.appendChild(row(ui.t('classic'), '', function () { location.href = '/classic'; }));
+  };
+})(UI);
+// Last of the scripts: every view is registered, so start.
+UI.start();
+
+</script>
+</body></html>

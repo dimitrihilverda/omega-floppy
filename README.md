@@ -43,9 +43,10 @@ already runs OMEGA-Floppy. Unplug it and plug it in again after flashing.
 
 ### 3. Choose where disks come from
 
-- **NAS:** open the page, go to **Settings > NAS**, fill in the address, folder, user name and password, and save.
-  One folder per game works best; a `.jpg` or `.png` in that folder (up to 160 KB) is shown when you open it.
-- **Upload:** on the **Disk** tab, pick an `.adf` on your phone or computer.
+- **NAS:** open the page, go to **More > WebDAV**, fill in the address, folder, user name and password, and save.
+  One folder per game works best; a `.jpg` or `.png` in that folder (up to 160 KB) is shown as its cover.
+  Your games are then on the **WebDAV** tab: tap a letter from A to Z, search, or mark favourites with the star.
+- **Upload:** on the **Drives** tab, pick an `.adf` on your phone or computer.
 
 ### 4. Prepare the USB stick
 
@@ -71,7 +72,7 @@ The last item needs `thea1200_system.vhd` and `thea1200_work.vhd` on the stick. 
 
 ### Updates
 
-On the page under **Settings > Firmware**, choose `omega-floppy-app.bin` from the latest release, or:
+On the page under **More > System > Update firmware**, choose `omega-floppy-app.bin` from the latest release, or:
 
 ```
 curl -F firmware=@omega-floppy-app.bin http://omega-floppy.local/api/system/ota
@@ -83,7 +84,7 @@ Your settings stay. The drive restarts, so do this between games.
 
 - **Music can stutter while a game loads.** The drive now sends its data more slowly to give the emulator
   room; whether that is enough is still being tested. You can try other speeds while you play,
-  under **Settings > Loading speed**.
+  under **More > Loading speed**.
 - **A slow or half-empty web page.** Plugged straight into TheA1200, the small antenna sometimes loses a lot of
   its signal. Reload the page, and try a USB extension cable that keeps the board away from the console, TV and HDMI cable.
 - **On a Windows PC** the drive sometimes stops responding about three seconds after a restart. Plug it in again.
@@ -94,8 +95,9 @@ Your settings stay. The drive restarts, so do this between games.
 | What you see | Try this |
 |---|---|
 | The game never starts, no disk activity | Start the item again with the board plugged in. Unplug a real Greaseweazle |
-| Not sure if it is the drive or the game | Press **Load the test disk** on the Disk tab and start an item. The screen turns green from the top; all green means that every track was read correctly, red marks an error |
-| The NAS shows nothing | Check the folder and password under Settings > NAS; saving also tests the connection. The board trusts any HTTPS certificate |
+| Not sure if it is the drive or the game | Press **Test disk** on the Drives tab and start an item. The screen turns green from the top; all green means that every track was read correctly, red marks an error |
+| The NAS shows nothing | Check the folder and password under More > WebDAV; saving also tests the connection. The board trusts any HTTPS certificate |
+| The page says that the Wi-Fi password is wrong | Type it again under More > Home Wi-Fi, or at http://192.168.4.1/wifi on the `OMEGA-Floppy` network |
 | Forgot which network it is on | If it cannot find your Wi-Fi, the `OMEGA-Floppy` network comes back |
 
 ## Security
@@ -106,7 +108,7 @@ on the board unencrypted, so use a separate, read-only account for it. Do not op
 ## For developers
 
 - `src/gw_drive.h` the emulated drive, without hardware code; `src/main.cpp` USB, Wi-Fi and the web API
-- `src/nas.h`, `src/propfind.h` the WebDAV client; `web/index.html` the page
+- `src/nas.h`, `src/propfind.h` the WebDAV client; `web/app.html` the web app in the OMEGA house style, `web/wifi.html` the setup page
 - `disk/boot.s` the self-checking test disk
 - `test/propfind_test.cpp` tests the folder reader; `test/host_test.cpp` runs FloppyBridge itself against `gw_drive.h` on a PC; `test/usb_test.py` reads the test disk back from a real board
 - Build: `python -m platformio run` makes `.pio/build/supermini/merged.bin`, to flash at `0x0`. `tools/package.py` makes the release files
@@ -122,6 +124,7 @@ on the board unencrypted, so use a separate, read-only account for it. Do not op
 OMEGA-Floppy is not a Greaseweazle and is not made or supported by its author. It uses the same USB identity only
 because the emulator looks for that. This project is not affiliated with Retro Games Ltd.
 No games, Kickstart ROMs or Amiga software are included.
+The page uses the [Inter](https://rsms.me/inter/) font, under the [SIL Open Font License](web/OFL.txt).
 
 ## Licence
 

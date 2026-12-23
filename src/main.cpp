@@ -1,6 +1,6 @@
 // OMEGA-Floppy: an ESP32-S3 SuperMini as a Greaseweazle V4.1 with one Amiga
 // drive. TheA1200 (amiberry) sees it as DF0. Its disk comes from a WebDAV
-// server or an upload, picked on the drive's own web page (web/index.html).
+// server or an upload, picked in the web app (web/app.html), the one all OMEGA drives share.
 //   USB stack's task  the Amiga's commands and the flux, in TinyUSB's callbacks:
 //                     TinyUSB's endpoints are not safe to use from another task
 //   net               Wi-Fi and the web page, on the other core than USB (which would
@@ -26,12 +26,14 @@
 #include "gw_drive.h"
 #include "test_disk.h"
 
-#define FW_VERSION "0.12"
+#define FW_VERSION "0.13"
 static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
 
 #define FILE_IN_FLASH(sym, id) \
   extern const uint8_t id[] asm("_binary_" sym "_start"); extern const uint8_t id##End[] asm("_binary_" sym "_end");
-FILE_IN_FLASH("web_index_html_gz", pageGz)
+FILE_IN_FLASH("web_app_html_gz", appPage)
+FILE_IN_FLASH("web_wifi_html_gz", wifiPage)
+FILE_IN_FLASH("web_inter_latin_woff2", font)
 FILE_IN_FLASH("disk_boot_bin", bootBin)
 
 // WebServer serves one connection at a time and waits up to 5 s for a silent one (browsers open
@@ -166,9 +168,9 @@ static void ejectDisk() {
 }
 
 // ---- settings ---------------------------------------------------------------------
-static String ssid, wifiPass, nasHost, nasUser, nasPass, nasDir;
+static String ssid, wifiPass, nasHost, nasUser, nasPass, nasDir, skin, favs;
 static int8_t txPower;              // quarter dBm, /api/txpower: these boards may do better below full power
-static bool nasOn, nasHttps;
+static bool nasOn, nasHttps, dutch;
 static uint16_t nasPort;
 static void readSettings() {
   prefs.begin("floppy");
@@ -177,6 +179,7 @@ static void readSettings() {
   nasHost = s("dhost"); nasUser = s("duser"); nasPass = s("dpass"); nasDir = s("dpath", "/");
   nasOn = prefs.getBool("don", false); nasHttps = prefs.getBool("dhttps", false); nasPort = prefs.getUShort("dport", 80);
   pace = prefs.getUShort("pace", 260); txPower = prefs.getChar("txp", 78);
+  dutch = prefs.getBool("nl", false); skin = s("skin"); favs = s("favs");
 }
 
 // ---- replies ------------------------------------------------------------------------
@@ -212,13 +215,13 @@ static void blob(const char *type, const uint8_t *p, size_t n) {    // p stays: 
   if (!xQueueSend(blobs, &b, 0)) delete b;
 }
 // The browser keeps the page and only asks whether it is still the same one.
-static void page() {
-  static const String tag = "\"" + String(esp_rom_crc32_le(0, pageGz, pageGzEnd - pageGz), HEX) + "\"";
+static void page(const uint8_t *p, const uint8_t *end) {
+  const String tag = "\"" + String(esp_rom_crc32_le(0, p, end - p), HEX) + "\"";
   web.sendHeader("Cache-Control", "no-cache");
   web.sendHeader("ETag", tag);
   if (web.header("If-None-Match") == tag) return web.send(304, "text/html", "");
   web.sendHeader("Content-Encoding", "gzip");
-  blob("text/html; charset=utf-8", pageGz, pageGzEnd - pageGz);
+  blob("text/html; charset=utf-8", p, end - p);
 }
 static volatile uint8_t wifiError = 0;      // why joining fails: 1 = password, 2 = network not found
 static volatile uint32_t dropAt = 0;
@@ -229,11 +232,16 @@ static uint32_t slowest[5];         // ms, the longest each part of netTask has 
 static int loads;                   // NAS disks asked for and not in the drive yet: they own the free buffer
 static String statusJson() {
   return String("{\"fw\":\"" FW_VERSION "\",\"loaded\":") + yes(loaded) + ",\"name\":" + quoted(diskName) +
-    ",\"load_id\":" + loadId + ",\"amiga\":" + yes(tud_mounted()) +
-    ",\"ssid\":" + quoted(ssid) + ",\"ip\":\"" + address() +
+    ",\"size\":901120,\"max\":901120,\"load_id\":" + loadId + ",\"wp\":true,\"amiga\":" + yes(tud_mounted()) +
+    ",\"mode\":\"wifi\",\"devname\":\"" + HOST + "\",\"ssid\":" + quoted(ssid) + ",\"ip\":\"" + address() +
     "\",\"rssi\":" + (joined() ? WiFi.RSSI() : 0) + ",\"wifi_error\":\"" + (joined() || !wifiError ? "" : wifiError == 1 ? "password" : "not_found") + "\",\"heap\":" + ESP.getFreeHeap() + ",\"psram\":" + ESP.getFreePsram() +
     ",\"pace\":" + pace + ",\"txpower\":" + txPower + ",\"held\":[" + slowest[0] + "," + slowest[1] + "," + slowest[2] + "," + slowest[3] + "," + slowest[4] + "],\"uptime\":" + millis() / 1000 + ",\"loading\":" + loads + ",\"gw\":{\"cmds\":" + drive.stats.cmds + ",\"reads\":" + drive.stats.reads + ",\"bad\":" + drive.stats.badCmds +
     ",\"resyncs\":" + drive.stats.resyncs + ",\"last\":" + drive.lastCmd + "}}";
+}
+static void infoJson() {
+  json(String("{\"device\":\"") + NAME + "\",\"firmware\":\"" FW_VERSION "\",\"lang\":\"" + (dutch ? "nl" : "en") +
+    "\",\"drive_names\":[\"DF0\"],\"heap_free\":" + ESP.getFreeHeap() + ",\"psram_free\":" + ESP.getFreePsram() +
+    ",\"features\":[\"drives\",\"webdav\",\"skins\",\"testdisk\",\"ota\",\"wifi\",\"lang\"]}");
 }
 
 // ---- a disk from the browser ----------------------------------------------------------
@@ -257,7 +265,7 @@ static void uploadDone() {
 
 // ---- the NAS ---------------------------------------------------------------------------
 struct Job {
-  enum Kind { LIST, PICTURE, LOAD, PROBE } kind;
+  enum Kind { LIST, FILE, LOAD, PROBE } kind;
   String path, host, user, pass, dir;   // copies: the settings may change meanwhile
   uint16_t port; bool https;
   bool browser;                     // false: the last disk, after a restart
@@ -292,7 +300,7 @@ static void refuse(WiFiClient &c, int code, const char *err, const char *id) {
 }
 static bool nasReady() {
   if (nasOn && nasHost.length()) return true;
-  refuse(409, "First fill in your NAS under Settings", "nas_off");
+  refuse(409, "First fill in your NAS under More > WebDAV", "nas_off");
   return false;
 }
 static bool nasPathOk(String &p) {
@@ -335,18 +343,27 @@ static void doList(Job &j) {
   }
   sendAll(j.client, o + "],\"truncated\":" + yes(l.full) + "}");
 }
-static const char *pictureType(String low) {
+static const char *fileType(String low) {
   low.toLowerCase();
-  return low.endsWith(".png") ? "image/png" : low.endsWith(".jpg") || low.endsWith(".jpeg") ? "image/jpeg" : nullptr;
+  return low.endsWith(".png") ? "image/png" : low.endsWith(".jpg") || low.endsWith(".jpeg") ? "image/jpeg" :
+         low.endsWith(".nfo") || low.endsWith(".rtfm") || low.endsWith(".txt") ? "text/plain; charset=utf-8" : nullptr;
 }
-static void doPicture(Job &j) {
+static void doFile(Job &j) {        // a cover, or a game's notes
+  const char *type = fileType(j.path);
   size_t len = 0;
   if (!nas.get(j.server(), j.path, 0, [&](const uint8_t *d, size_t n) {
         if (len + n > ARENA) return false;
         memcpy(arena + len, d, n); len += n;
         return true; })) return refuse(j.client, 502, nas.error.c_str(), "nas");
-  head(j.client, 200, pictureType(j.path), "max-age=86400");
-  sendAll(j.client, arena, len);
+  head(j.client, 200, type, "max-age=86400");
+  if (type[0] == 'i') return sendAll(j.client, arena, len);
+  String t;                         // notes are Latin-1 (Amiga); the page reads UTF-8
+  for (size_t i = 0; i < len && t.length() < 4096; i++) {
+    const uint8_t c = arena[i];
+    if (c >= 0xA0) { t += (char)(0xC0 | c >> 6); t += (char)(0x80 | (c & 0x3F)); }
+    else if (c == '\n' || c == '\t' || (c >= 0x20 && c < 0x7F)) t += (char)c;
+  }
+  sendAll(j.client, t);
 }
 static void doLoad(Job &j) {
   size_t len = 0;
@@ -372,7 +389,7 @@ static void nasTask(void *) {
       continue;
     }
     if (j->client.connected()) {    // a browser that has moved on needs no answer
-      if (j->kind == Job::LIST) doList(*j); else if (j->kind == Job::PICTURE) doPicture(*j); else doProbe(*j);
+      if (j->kind == Job::LIST) doList(*j); else if (j->kind == Job::FILE) doFile(*j); else doProbe(*j);
     }
     j->client.stop();
     delete j;
@@ -399,11 +416,11 @@ static void nasList() {
   String path;
   if (nasReady() && nasPathOk(path)) ask(Job::LIST, path);
 }
-static void nasPicture() {
+static void nasFile() {
   String path;
   if (!nasReady() || !nasPathOk(path)) return;
-  if (!pictureType(path)) return refuse(400, "not a picture", "bad_path");
-  ask(Job::PICTURE, path);
+  if (!fileType(path)) return refuse(400, "not a cover or notes", "bad_path");
+  ask(Job::FILE, path);
 }
 static void nasLoad() {
   String path;
@@ -440,6 +457,30 @@ static void nasConfig() {
   else json("{\"ok\":true,\"connected\":false,\"error\":\"\"}");
 }
 
+// ---- small things the app asks for --------------------------------------------------------
+static void favsJson() {
+  String o = "{\"favs\":[";
+  for (int a = 0, b; (b = favs.indexOf('\n', a)) >= 0; a = b + 1) { if (a) o += ','; o += quoted(favs.substring(a, b)); }
+  json(o + "]}");
+}
+static void favSet() {
+  const String line = web.arg("path") + "\n";
+  if (line.length() < 2 || line.indexOf('\n') != (int)line.length() - 1) return refuse(400, "path missing", "bad_path");
+  String all = "\n" + favs;
+  all.replace("\n" + line, "\n");
+  all = all.substring(1);
+  if (web.arg("on") == "1") all += line;
+  if (all.length() > 3900) return refuse(507, "too many favourites", "full");
+  favs = all; prefs.putString("favs", favs);
+  favsJson();
+}
+static void skinJson() { json(skin.length() ? skin : String("{\"name\":\"NEO\",\"tokens\":{}}")); }
+static void skinSet() {
+  const String b = web.arg("plain");
+  if (b.length() > 1024 || !b.startsWith("{") || !b.endsWith("}")) return refuse(400, "a skin of up to 1 KB", "bad_skin");
+  skin = b; prefs.putString("skin", skin);
+  skinJson();
+}
 // ---- Wi-Fi networks and updates --------------------------------------------------------
 static WiFiClient scanFor; static bool scanning = false, scanRuns = false; static uint32_t scanAt;
 // The radio refuses to look around while it tries to join, so a scan stops that first.
@@ -489,19 +530,28 @@ static void restartSoon() { delay(500); ESP.restart(); }
 static void routes() {
   static const char *wanted[] = {"If-None-Match"};
   web.collectHeaders(wanted, 1);
-  web.on("/", HTTP_GET, page);
-  web.on("/wifi", HTTP_GET, page);
+  web.on("/", HTTP_GET, [] { page(appPage, appPageEnd); });
+  web.on("/wifi", HTTP_GET, [] { page(wifiPage, wifiPageEnd); });
+  web.on("/fonts/inter-latin.woff2", HTTP_GET, [] { web.sendHeader("Cache-Control", "max-age=604800"); blob("font/woff2", font, fontEnd - font); });
+  web.on("/api/system/info", HTTP_GET, infoJson);
+  web.on("/api/drive", HTTP_GET, [] { json(String("{\"motor\":false,\"cylinder\":") + drive.cyl + ",\"head\":" + drive.head + "}"); });
+  web.on("/api/drive/source", HTTP_GET, [] { json("{\"df0\":{\"stick\":\"\",\"nas\":" + quoted(nasPath) + "},\"df1\":{\"stick\":\"\",\"nas\":\"\"}}"); });
+  web.on("/api/favs", HTTP_GET, favsJson);
+  web.on("/api/favs", HTTP_POST, favSet);
+  web.on("/api/skin", HTTP_GET, skinJson);
+  web.on("/api/skin", HTTP_POST, skinSet);
+  web.on("/api/lang", HTTP_POST, [] { dutch = web.arg("l") == "nl"; prefs.putBool("nl", dutch); json("{\"ok\":true}"); });
   web.on("/status", HTTP_GET, [] { json(statusJson()); });
   web.on("/upload", HTTP_POST, uploadDone, uploadPart);
   web.on("/eject", HTTP_POST, [] { triedLast = true; ejectDisk(); json(statusJson()); });
   web.on("/api/testdisk", HTTP_POST, [] {
     if (loads) return refuse(409, "a disk from the NAS is on its way", "busy");
     makeTestDisk(freeDisk(), bootBin, bootBinEnd - bootBin); insertFree("Test disk", ""); json(statusJson()); });
-  web.on("/api/nas/config", HTTP_GET, nasSettings);
-  web.on("/api/nas/config", HTTP_POST, nasConfig);
-  web.on("/api/nas/list", HTTP_GET, nasList);
-  web.on("/api/nas/picture", HTTP_GET, nasPicture);
-  web.on("/api/nas/load", HTTP_POST, nasLoad);
+  web.on("/api/dav/status", HTTP_GET, nasSettings);
+  web.on("/api/dav/config", HTTP_POST, nasConfig);
+  web.on("/api/dav/list", HTTP_GET, nasList);
+  web.on("/api/dav/file", HTTP_GET, nasFile);
+  web.on("/api/dav/load", HTTP_POST, nasLoad);
   web.on("/scan", HTTP_GET, scan);
   web.on("/api/txpower", HTTP_POST, [] {
     const long q = web.arg("q").toInt();

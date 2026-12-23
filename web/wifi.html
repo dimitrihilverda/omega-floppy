@@ -1,0 +1,59 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OMEGA-Floppy Wi-Fi</title>
+<style>
+/* House style tokens. NEO, the default skin; a skin overrides the eleven colours (GET /api/skin). */
+:root{
+  --bg:#081021;--bar:#080C19;--card:#101831;--line:#42598C;--txt:#EFF3FF;--dim:#94A2BD;
+  --accent:#F7B231;--ok:#52D27B;--warn:#F78E31;--ins:#7BD2F7;--danger:#FF6B6B;
+  --bg-img:linear-gradient(160deg,var(--bg) 0%,color-mix(in srgb,var(--card) 60%,var(--bg)) 100%);
+  --font:Inter,system-ui,"Segoe UI",Roboto,sans-serif;
+  --fs-s:12px;--fs-m:14px;--fs-l:18px;
+  --r:10px;--g1:8px;--g2:16px;--hit:48px;
+}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:var(--fs-m)/1.4 system-ui,"Segoe UI",Roboto,sans-serif;padding:var(--g2)}
+.logo{height:32px;width:auto;color:var(--accent);display:block;margin-bottom:var(--g2)}
+h1{font-size:var(--fs-l);font-weight:600;margin:0 0 var(--g1)}
+p{color:var(--dim);margin:0 0 var(--g2)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:var(--g2);max-width:480px;margin:0 auto}
+label{display:block;color:var(--dim);font-size:var(--fs-s);margin:var(--g2) 0 4px}
+input,select{width:100%;min-height:var(--hit);padding:0 var(--g2);border:1px solid var(--line);border-radius:8px;background:var(--bar);color:var(--txt);font:inherit}
+button{width:100%;min-height:var(--hit);margin-top:var(--g2);border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--txt);font:inherit;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--bar);font-weight:600}
+#msg{margin-top:var(--g2);color:var(--dim)}
+</style></head><body>
+<div class="card">
+<svg class="logo" viewBox="0 0 300 74" role="img" aria-label="OMEGAWARE"><path fill-rule="evenodd" fill="currentColor" d="M 19 0 L 19 1 L 16 1 L 16 2 L 13 2 L 13 3 L 12 3 L 12 4 L 10 4 L 10 5 L 9 5 L 9 6 L 8 6 L 8 7 L 7 7 L 7 8 L 6 8 L 6 9 L 5 9 L 5 10 L 4 10 L 4 12 L 3 12 L 3 13 L 2 13 L 2 16 L 1 16 L 1 19 L 0 19 L 0 29 L 1 29 L 1 32 L 2 32 L 2 35 L 3 35 L 3 36 L 4 36 L 4 38 L 5 38 L 5 39 L 6 39 L 6 40 L 7 40 L 7 41 L 8 41 L 8 42 L 9 42 L 9 43 L 10 43 L 10 44 L 12 44 L 12 45 L 14 45 L 14 46 L 16 46 L 16 47 L 20 47 L 20 48 L 28 48 L 28 47 L 32 47 L 32 46 L 34 46 L 34 45 L 36 45 L 36 44 L 38 44 L 38 43 L 39 43 L 39 42 L 40 42 L 40 41 L 41 41 L 41 40 L 42 40 L 42 39 L 43 39 L 43 38 L 44 38 L 44 37 L 45 37 L 45 35 L 46 35 L 46 33 L 47 33 L 47 30 L 48 30 L 48 18 L 47 18 L 47 15 L 46 15 L 46 13 L 45 13 L 45 11 L 44 11 L 44 10 L 43 10 L 43 9 L 42 9 L 42 7 L 41 7 L 41 6 L 39 6 L 39 5 L 38 5 L 38 4 L 37 4 L 37 3 L 35 3 L 35 2 L 32 2 L 32 1 L 29 1 L 29 0 Z M 55 0 L 55 48 L 67 48 L 67 12 L 79 12 L 79 29 L 96 29 L 96 28 L 97 28 L 97 12 L 109 12 L 109 48 L 121 48 L 121 0 Z M 141 0 L 141 12 L 177 12 L 177 0 Z M 191 0 L 191 48 L 240 48 L 240 18 L 216 18 L 216 28 L 215 28 L 215 29 L 216 29 L 216 30 L 228 30 L 228 36 L 203 36 L 203 12 L 240 12 L 240 0 Z M 275 0 L 274 0 L 274 2 L 273 2 L 273 4 L 272 4 L 272 5 L 271 5 L 271 7 L 270 7 L 270 9 L 269 9 L 269 11 L 268 11 L 268 13 L 267 13 L 267 15 L 266 15 L 266 17 L 265 17 L 265 19 L 264 19 L 264 21 L 263 21 L 263 22 L 262 22 L 262 24 L 261 24 L 261 26 L 260 26 L 260 28 L 259 28 L 259 30 L 258 30 L 258 32 L 257 32 L 257 34 L 256 34 L 256 36 L 255 36 L 255 38 L 254 38 L 254 40 L 253 40 L 253 41 L 252 41 L 252 43 L 251 43 L 251 45 L 250 45 L 250 48 L 284 48 L 284 47 L 283 47 L 283 45 L 282 45 L 282 43 L 281 43 L 281 41 L 280 41 L 280 39 L 279 39 L 279 37 L 278 37 L 278 36 L 269 36 L 269 32 L 270 32 L 270 30 L 271 30 L 271 28 L 272 28 L 272 26 L 273 26 L 273 24 L 276 24 L 276 26 L 277 26 L 277 28 L 278 28 L 278 30 L 279 30 L 279 32 L 280 32 L 280 34 L 281 34 L 281 36 L 282 36 L 282 38 L 283 38 L 283 39 L 284 39 L 284 41 L 285 41 L 285 43 L 286 43 L 286 45 L 287 45 L 287 47 L 288 47 L 288 48 L 300 48 L 300 47 L 299 47 L 299 45 L 298 45 L 298 43 L 297 43 L 297 41 L 296 41 L 296 39 L 295 39 L 295 37 L 294 37 L 294 36 L 293 36 L 293 34 L 292 34 L 292 32 L 291 32 L 291 30 L 290 30 L 290 28 L 289 28 L 289 26 L 288 26 L 288 24 L 287 24 L 287 22 L 286 22 L 286 21 L 285 21 L 285 19 L 284 19 L 284 17 L 283 17 L 283 15 L 282 15 L 282 13 L 281 13 L 281 11 L 280 11 L 280 9 L 279 9 L 279 8 L 278 8 L 278 6 L 277 6 L 277 4 L 276 4 L 276 2 L 275 2 Z M 21 12 L 27 12 L 27 13 L 30 13 L 30 14 L 31 14 L 31 15 L 33 15 L 33 17 L 34 17 L 34 18 L 35 18 L 35 20 L 36 20 L 36 28 L 35 28 L 35 30 L 34 30 L 34 31 L 33 31 L 33 32 L 32 32 L 32 33 L 31 33 L 31 34 L 30 34 L 30 35 L 27 35 L 27 36 L 21 36 L 21 35 L 19 35 L 19 34 L 17 34 L 17 33 L 16 33 L 16 32 L 15 32 L 15 31 L 14 31 L 14 29 L 13 29 L 13 27 L 12 27 L 12 21 L 13 21 L 13 18 L 14 18 L 14 17 L 15 17 L 15 16 L 16 16 L 16 15 L 17 15 L 17 14 L 18 14 L 18 13 L 21 13 Z M 141 18 L 141 30 L 143 30 L 143 29 L 147 29 L 147 30 L 150 30 L 150 28 L 154 28 L 154 30 L 155 30 L 155 29 L 156 29 L 156 28 L 157 28 L 157 26 L 158 26 L 158 25 L 155 25 L 155 26 L 152 26 L 152 23 L 150 23 L 150 19 L 156 19 L 156 18 Z M 159 18 L 159 24 L 161 24 L 161 22 L 164 22 L 164 25 L 163 25 L 163 27 L 165 27 L 165 24 L 168 24 L 168 25 L 169 25 L 169 26 L 171 26 L 171 25 L 176 25 L 176 28 L 173 28 L 173 29 L 172 29 L 172 30 L 177 30 L 177 22 L 175 22 L 175 19 L 177 19 L 177 18 L 166 18 L 166 21 L 162 21 L 162 20 L 161 20 L 161 18 Z M 168 19 L 171 19 L 171 22 L 168 22 Z M 142 22 L 145 22 L 145 25 L 142 25 Z M 141 36 L 141 47 L 142 47 L 142 48 L 177 48 L 177 36 Z M 194 57 L 194 58 L 193 58 L 193 60 L 192 60 L 192 61 L 191 61 L 191 62 L 190 62 L 190 63 L 187 63 L 187 58 L 186 58 L 186 59 L 185 59 L 185 60 L 184 60 L 184 62 L 183 62 L 183 63 L 182 63 L 182 64 L 179 64 L 179 58 L 173 58 L 173 74 L 177 74 L 177 71 L 178 71 L 178 70 L 181 70 L 181 73 L 184 73 L 184 72 L 185 72 L 185 71 L 186 71 L 186 70 L 187 70 L 187 69 L 188 69 L 188 67 L 189 67 L 189 66 L 191 66 L 191 64 L 192 64 L 192 63 L 193 63 L 193 62 L 194 62 L 194 61 L 195 61 L 195 60 L 196 60 L 196 59 L 197 59 L 197 57 Z M 211 60 L 211 62 L 209 62 L 209 64 L 208 64 L 208 65 L 207 65 L 207 66 L 206 66 L 206 67 L 205 67 L 205 68 L 204 68 L 204 69 L 203 69 L 203 71 L 202 71 L 202 72 L 201 72 L 201 74 L 213 74 L 213 60 Z M 229 60 L 229 61 L 228 61 L 228 63 L 227 63 L 227 65 L 226 65 L 226 68 L 225 68 L 225 70 L 224 70 L 224 74 L 233 74 L 233 71 L 234 71 L 234 68 L 235 68 L 235 67 L 236 67 L 236 66 L 237 66 L 237 63 L 236 63 L 236 61 L 234 61 L 234 60 Z M 250 60 L 250 61 L 249 61 L 249 62 L 248 62 L 248 65 L 247 65 L 247 67 L 246 67 L 246 69 L 245 69 L 245 72 L 244 72 L 244 73 L 252 73 L 252 72 L 251 72 L 251 68 L 254 68 L 254 66 L 253 66 L 253 63 L 254 63 L 254 62 L 257 62 L 257 61 L 255 61 L 255 60 Z"/></svg>
+<h1>OMEGA-Floppy</h1>
+<p id="bad" style="color:var(--danger)" hidden></p>
+<p id="intro">Connect the OMEGA-Floppy to your home Wi-Fi.</p>
+<label for="ssid" id="l_net">Network</label><select id="ssid"><option value="">…</option></select>
+<button id="scan">Scan</button>
+<label for="pass" id="l_pw">Password</label><input id="pass" type="password" autocomplete="off">
+<label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="show" style="width:20px;min-height:20px"><span id="l_show">Show the password</span></label>
+<button class="primary" id="save">Save &amp; join</button>
+<div id="msg"></div>
+<a id="app" href="/" style="display:block;margin-top:var(--g2);padding:14px;border:1px solid var(--line);border-radius:8px;text-align:center;color:var(--txt);text-decoration:none"></a>
+<script>document.getElementById('app').textContent=(navigator.language||'').slice(0,2).toLowerCase()==='nl'?'Naar de app (NAS: Meer → WebDAV)':'To the app (NAS: More → WebDAV)';</script>
+</div>
+<script>
+(function(){
+var nl=(navigator.language||'').slice(0,2).toLowerCase()==='nl';
+var T=nl?{intro:'Verbind de OMEGA-Floppy met je thuis-Wi-Fi.',net:'Netwerk',pw:'Wachtwoord',scan:'Zoeken',save:'Opslaan & verbinden',busy:'Zoeken…',none:'Geen netwerken gevonden',saved:'Opgeslagen. De OMEGA-Floppy verbindt met {0}; open daarna http://{1}.local',fail:'Opslaan mislukt',show:'Wachtwoord tonen',bad:'Het bewaarde wachtwoord van {0} klopt niet. Vul het opnieuw in.'}
+        :{intro:'Connect the OMEGA-Floppy to your home Wi-Fi.',net:'Network',pw:'Password',scan:'Scan',save:'Save & join',busy:'Scanning…',none:'No networks found',saved:'Saved. The OMEGA-Floppy joins {0}; then open http://{1}.local',fail:'Saving failed',show:'Show the password',bad:'The saved password of {0} is not right. Type it again.'};
+function $(i){return document.getElementById(i);}
+$('intro').textContent=T.intro;$('l_net').textContent=T.net;$('l_pw').textContent=T.pw;$('scan').textContent=T.scan;$('save').textContent=T.save;$('l_show').textContent=T.show;$('show').onchange=function(){$('pass').type=this.checked?'text':'password';};
+function scan(){$('msg').textContent=T.busy;fetch('/scan').then(function(r){return r.json();}).then(function(j){
+  var seen={},sel=$('ssid');sel.innerHTML='';
+  (j.networks||[]).forEach(function(n){if(!n.ssid||seen[n.ssid])return;seen[n.ssid]=1;var o=document.createElement('option');o.value=o.textContent=n.ssid;sel.appendChild(o);});
+  if(known&&seen[known])sel.value=known;$('msg').textContent=sel.options.length?'':T.none;}).catch(function(){$('msg').textContent=T.none;});}
+var known='',dn='omega-floppy';fetch('/status').then(function(r){return r.json();}).then(function(j){if(j.devname)dn=j.devname;known=j.ssid;$('bad').hidden=j.wifi_error!=='password';$('bad').textContent=T.bad.replace('{0}',j.ssid);}).catch(function(){});
+$('scan').onclick=scan;
+$('save').onclick=function(){var b=new URLSearchParams();b.append('ssid',$('ssid').value);b.append('pass',$('pass').value);
+  fetch('/savewifi',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b.toString()}).then(function(r){return r.json();}).then(function(j){
+  $('msg').textContent=j&&j.ok===false?T.fail:T.saved.replace('{0}',$('ssid').value).replace('{1}',dn);}).catch(function(){$('msg').textContent=T.fail;});};
+scan();
+})();
+</script></body></html>
