@@ -81,6 +81,17 @@ curl -F firmware=@omega-floppy-app.bin http://omega-floppy.local/api/system/ota
 
 Your settings stay. The drive restarts, so do this between games.
 
+## A Bluetooth mouse or trackball
+
+All USB ports in use? The board can also be the mouse, next to the drive. It is off until you switch it on.
+
+1. **More > Bluetooth mouse**, switch it on. The drive restarts.
+2. Put the mouse in pairing mode. On a Logitech: choose a free channel and hold its button until the light blinks fast.
+3. Press **Pair a mouse**. From then on it comes back by itself, also after a restart.
+
+It has to be a mouse with Bluetooth **LE**; the ESP32-S3 has no classic Bluetooth. Tested on a real TheA1200 with a
+Logitech MX Ergo. Wi-Fi and Bluetooth share one antenna, so the web page can be a little slower with the mouse on.
+
 ## Known issues
 
 - **Music can stutter while a game loads.** The drive now sends its data more slowly to give the emulator
@@ -100,6 +111,7 @@ Your settings stay. The drive restarts, so do this between games.
 | The NAS shows nothing | Check the folder and password under More > WebDAV; saving also tests the connection. The board trusts any HTTPS certificate |
 | The page says that the Wi-Fi password is wrong | Type it again under More > Home Wi-Fi, or at http://192.168.4.1/wifi on the `OMEGA-Floppy` network |
 | The drive is gone from its address now and then | You may have two routers with the same Wi-Fi name. The drive stays on the network it joined first; save the Wi-Fi again under More > Home Wi-Fi to let it choose anew. Better: give the two networks different names |
+| The Bluetooth mouse does not come back | Move it: a sleeping mouse says nothing. Check that it is on the channel you paired; paired to something else in the meantime, pair it again |
 | Forgot which network it is on | If it cannot find your Wi-Fi, the `OMEGA-Floppy` network comes back |
 
 ## Security
@@ -110,7 +122,7 @@ on the board unencrypted, so use a separate, read-only account for it. Do not op
 ## For developers
 
 - `src/gw_drive.h` the emulated drive, without hardware code; `src/main.cpp` USB, Wi-Fi and the web API
-- `src/nas.h`, `src/propfind.h` the WebDAV client; `src/list_cache.h` the kept game list; `web/app.html` the web app in the OMEGA house style, `web/wifi.html` the setup page
+- `src/nas.h`, `src/propfind.h` the WebDAV client; `src/list_cache.h` the kept game list; `src/ble_mouse.cpp`, `src/hid_report.c` the Bluetooth mouse (with [NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino)); `web/app.html` the web app in the OMEGA house style, `web/wifi.html` the setup page
 - `disk/boot.s` the self-checking test disk
 - `test/propfind_test.cpp` tests the folder reader; `test/host_test.cpp` runs FloppyBridge itself against `gw_drive.h` on a PC; `test/usb_test.py` reads the test disk back from a real board
 - Build: `python -m platformio run` makes `.pio/build/supermini/merged.bin`, to flash at `0x0`. `tools/package.py` makes the release files

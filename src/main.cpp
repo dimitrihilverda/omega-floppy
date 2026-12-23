@@ -22,12 +22,14 @@
 #include "tusb.h"
 #include "esp32-hal-tinyusb.h"
 #include "soc/rtc_cntl_reg.h"
+#include "soc/usb_struct.h"
 #include "nas.h"
 #include "list_cache.h"
 #include "gw_drive.h"
 #include "test_disk.h"
+#include "ble_mouse.h"
 
-#define FW_VERSION "0.16"
+#define FW_VERSION "0.17"
 static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
 
 #define FILE_IN_FLASH(sym, id) \
@@ -90,6 +92,23 @@ static uint16_t cdcDescriptor(uint8_t *dst, uint8_t *itf) {
   memcpy(dst, d, sizeof d);
   return sizeof d;
 }
+// The chip has 256 words of memory for all USB packets. TinyUSB's driver files the size of a sending endpoint's part
+// under the number of the endpoint, but the chip looks under the number of the part: ours was left at its default,
+// the whole memory, on top of all the others. So the parts are laid out here, after the ones of endpoint 0.
+extern "C" bool __real_dcd_edpt_open(uint8_t, tusb_desc_endpoint_t const *);
+extern "C" bool __wrap_dcd_edpt_open(uint8_t port, tusb_desc_endpoint_t const *d) {
+  if (!__real_dcd_edpt_open(port, d)) return false;
+  const uint8_t ep = d->bEndpointAddress & 15;
+  if (!(d->bEndpointAddress & 0x80) || !ep) return true;
+  const uint32_t part = USB0.in_ep_reg[ep].diepctl >> 22 & 15;
+  if (!part || part > 4) return true;
+  static uint32_t next = 0;
+  if (part == 1) next = (USB0.gnptxfsiz & 0xffff) + (USB0.gnptxfsiz >> 16);
+  const uint32_t want = d->bmAttributes.xfer == TUSB_XFER_BULK ? 128 : 16, size = next + want <= 240 ? want : 16;
+  USB0.dieptxf[part - 1] = size << 16 | next;
+  next += size;
+  return true;
+}
 // TinyUSB's ESP32-S3 driver reports a sent packet from its interrupt and then
 // still touches that endpoint. When its task runs on the other core it has the
 // next packet under way by then: packets vanish, or the endpoint stops for good.
@@ -132,7 +151,9 @@ void tud_cdc_rx_cb(uint8_t) {
 }
 void tud_cdc_tx_complete_cb(uint8_t) { Locked l; pump(); }
 static void freshStart() { Locked l; drive.resetComms(); tud_cdc_n_write_clear(0); }
+static bool mouseIn = false;         // the Bluetooth mouse is on (set at the start)
 static volatile bool wantReport = false;
+static volatile uint32_t mouseSent = 0, mouseMissed = 0;
 void tud_cdc_line_state_cb(uint8_t, bool dtr, bool) {
   static bool was = false;
   if (dtr && !was) freshStart();    // the port was opened
@@ -246,14 +267,14 @@ static String statusJson() {
   return String("{\"fw\":\"" FW_VERSION "\",\"loaded\":") + yes(loaded) + ",\"name\":" + quoted(diskName) +
     ",\"size\":901120,\"max\":901120,\"load_id\":" + loadId + ",\"wp\":true,\"amiga\":" + yes(tud_mounted()) +
     ",\"mode\":\"wifi\",\"devname\":\"" + HOST + "\",\"ssid\":" + quoted(ssid) + ",\"ip\":\"" + address() +
-    "\",\"rssi\":" + (joined() ? WiFi.RSSI() : 0) + ",\"wifi_error\":\"" + (joined() || !wifiError ? "" : wifiError == 1 ? "password" : "not_found") + "\",\"wifi\":" + wifiState() + ",\"heap\":" + ESP.getFreeHeap() + ",\"psram\":" + ESP.getFreePsram() +
+    "\",\"rssi\":" + (joined() ? WiFi.RSSI() : 0) + ",\"wifi_error\":\"" + (joined() || !wifiError ? "" : wifiError == 1 ? "password" : "not_found") + "\",\"mouse\":{\"state\":\"" + BleMouse::state() + "\",\"name\":" + quoted(BleMouse::name()) + ",\"moves\":" + BleMouse::reports + ",\"sent\":" + mouseSent + ",\"missed\":" + mouseMissed + ",\"error\":" + BleMouse::lastError + ",\"code\":" + BleMouse::lastCode + ",\"seen\":" + BleMouse::seen + ",\"tries\":" + BleMouse::tries + "},\"wifi\":" + wifiState() + ",\"heap\":" + ESP.getFreeHeap() + ",\"psram\":" + ESP.getFreePsram() +
     ",\"pace\":" + pace + ",\"txpower\":" + txPower + ",\"held\":[" + slowest[0] + "," + slowest[1] + "," + slowest[2] + "," + slowest[3] + "," + slowest[4] + "],\"uptime\":" + millis() / 1000 + ",\"loading\":" + loads + ",\"gw\":{\"cmds\":" + drive.stats.cmds + ",\"reads\":" + drive.stats.reads + ",\"bad\":" + drive.stats.badCmds +
     ",\"resyncs\":" + drive.stats.resyncs + ",\"last\":" + drive.lastCmd + "}}";
 }
 static void infoJson() {
   json(String("{\"device\":\"") + NAME + "\",\"firmware\":\"" FW_VERSION "\",\"lang\":\"" + (dutch ? "nl" : "en") +
     "\",\"drive_names\":[\"DF0\"],\"heap_free\":" + ESP.getFreeHeap() + ",\"psram_free\":" + ESP.getFreePsram() +
-    ",\"features\":[\"drives\",\"webdav\",\"skins\",\"testdisk\",\"ota\",\"wifi\",\"lang\"]}");
+    ",\"features\":[\"drives\",\"webdav\",\"skins\",\"testdisk\",\"ota\",\"wifi\",\"lang\",\"mouse\"]}");
 }
 
 // ---- a disk from the browser ----------------------------------------------------------
@@ -601,6 +622,12 @@ static void routes() {
     if (!web.hasArg("kb") || k < 0 || (k && k < 150) || k > 1000) return refuse(400, "kb: 0, or 150 to 1000", "bad_pace");
     pace = k; prefs.putUShort("pace", k); json("{\"pace\":" + String(k) + "}"); });
   web.on("/savewifi", HTTP_POST, saveWifi);
+  web.on("/api/mouse", HTTP_POST, [] {
+    const bool on = web.arg("on") == "1";
+    { Preferences m; m.begin("mouse", false); m.putBool("on", on); }
+    json("{\"ok\":true}"); if (on != mouseIn) restartSoon(); });
+  web.on("/api/mouse/pair", HTTP_POST, [] { if (!mouseIn) return refuse(409, "the mouse is off", "mouse_off"); BleMouse::pair(); json("{\"ok\":true}"); });
+  web.on("/api/mouse/forget", HTTP_POST, [] { if (mouseIn) BleMouse::forget(); json("{\"ok\":true}"); });
   web.on("/api/system/ota", HTTP_POST, [] {
     if (Update.hasError() || !Update.isFinished()) return refuse(400, Update.errorString(), "ota");
     json("{\"ok\":true}"); restartSoon(); }, otaPart);
@@ -617,7 +644,7 @@ static void startAp() {
   apOn = true; apSince = millis();
   WiFi.mode(ssid.length() ? WIFI_AP_STA : WIFI_AP);
   WiFi.softAP(NAME, AP_PASS);
-  WiFi.setSleep(false);
+  WiFi.setSleep(mouseIn);
   dns.start(53, "*", WiFi.softAPIP());
 }
 // Look around and join the strongest access point of our network that has not been tried yet. (The radio's own
@@ -645,7 +672,7 @@ static void join() {
   triedN = 0;
   WiFi.mode(apOn ? WIFI_AP_STA : WIFI_STA);
   WiFi.setHostname(HOST);
-  WiFi.setSleep(false);              // the page answers at once
+  WiFi.setSleep(mouseIn);            // awake, so the page answers at once; with Bluetooth they take turns
   if (!joinStrongest()) WiFi.begin(ssid.c_str(), wifiPass.c_str());
   lostSince = millis();
 }
@@ -670,7 +697,7 @@ static void wifiLoop() {
   if (!ssid.length()) return;
   const bool is = joined();
   static uint32_t awake = 0;        // the radio's sleep comes back with a new mode or network
-  if (now - awake > 2000) { awake = now; wifi_ps_type_t ps; if (esp_wifi_get_ps(&ps) == ESP_OK && ps != WIFI_PS_NONE) esp_wifi_set_ps(WIFI_PS_NONE);
+  if (now - awake > 2000) { awake = now; wifi_ps_type_t ps; if (esp_wifi_get_ps(&ps) == ESP_OK && ps != (mouseIn ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE)) esp_wifi_set_ps(mouseIn ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE);
     int8_t q; if (esp_wifi_get_max_tx_power(&q) == ESP_OK && abs(q - txPower) > 3) esp_wifi_set_max_tx_power(txPower); }
   if (is && !was && !scanning && wrongNetwork()) return;
   if (is && !was) { wifiError = 0; MDNS.end(); if (MDNS.begin(HOST)) MDNS.addService("http", "tcp", 80); apSince = now; }
@@ -703,6 +730,37 @@ static void usbReport() {          // the port takes 64 bytes at a time
   const uint32_t t = millis();
   for (size_t i = 0; i < o.length() && millis() - t < 1000; delay(1)) { Locked l; i += tud_cdc_n_write(0, o.c_str() + i, o.length() - i); tud_cdc_n_write_flush(0); }
 }
+// The board is also a USB mouse, for a Bluetooth mouse or trackball.
+// Not the core's USBHID: that shares its endpoint numbers with the serial port (IN 3 next to OUT 3, OUT 4 next to
+// IN 4) and has an OUT endpoint that a mouse does not need. Here: one IN endpoint of its own, like a plain mouse.
+static const uint8_t mouseReport[] = {TUD_HID_REPORT_DESC_MOUSE()};
+static uint16_t mouseDescriptor(uint8_t *dst, uint8_t *itf) {
+  const uint8_t d[TUD_HID_DESC_LEN] = {TUD_HID_DESCRIPTOR(*itf, tinyusb_add_string_descriptor("OMEGA mouse"), HID_ITF_PROTOCOL_NONE, sizeof mouseReport, 0x81, 8, 10)};
+  *itf += 1;
+  memcpy(dst, d, sizeof d);
+  return sizeof d;
+}
+extern "C" uint8_t const *tud_hid_descriptor_report_cb(uint8_t) { return mouseReport; }
+extern "C" uint16_t tud_hid_get_report_cb(uint8_t, uint8_t, hid_report_type_t, uint8_t *, uint16_t) { return 0; }
+extern "C" void tud_hid_set_report_cb(uint8_t, uint8_t, hid_report_type_t, uint8_t const *, uint16_t) {}
+static portMUX_TYPE mouseMux = portMUX_INITIALIZER_UNLOCKED;
+static int sumX = 0, sumY = 0, sumW = 0; static uint8_t held = 0, told = 0;
+static void mouseFlush() {          // in TinyUSB's own task
+  if (!tud_hid_ready()) return;     // the packet before is not taken yet: tud_hid_report_complete_cb comes back here
+  portENTER_CRITICAL(&mouseMux);
+  const int8_t x = constrain(sumX, -127, 127), y = constrain(sumY, -127, 127), w = constrain(sumW, -127, 127);
+  const uint8_t b = held; const bool any = x || y || w || b != told;
+  sumX -= x; sumY -= y; sumW -= w; told = b;
+  portEXIT_CRITICAL(&mouseMux);
+  if (any) { if (tud_hid_mouse_report(0, b, x, y, w, 0)) mouseSent++; else mouseMissed++; }
+}
+extern "C" void tud_hid_report_complete_cb(uint8_t, uint8_t const *, uint16_t) { mouseFlush(); }
+static void mouseMoved(int dx, int dy, int wheel, uint8_t buttons) {
+  portENTER_CRITICAL(&mouseMux);
+  sumX += dx; sumY += dy; sumW += wheel; held = buttons;
+  portEXIT_CRITICAL(&mouseMux);
+  if (tud_mounted()) usbd_defer_func([](void *) { mouseFlush(); }, nullptr, false);
+}
 static void netTask(void *) {
   for (;;) {
     if (wantFlash) toBootloader();
@@ -719,6 +777,7 @@ static void netTask(void *) {
 
 void setup() {
   driveLock = xSemaphoreCreateMutex();
+  { Preferences m; m.begin("mouse", true); mouseIn = m.getBool("on", false); }
   readSettings();
   kept.begin();
   for (auto &d : disk) d = (uint8_t *)ps_malloc(GwDrive::ADF_SIZE);
@@ -729,6 +788,7 @@ void setup() {
     drive.insertAtBoot(disk[0]);
     loaded = true; diskName = "Test disk";
   }
+  if (mouseIn) tinyusb_enable_interface(USB_INTERFACE_HID, TUD_HID_DESC_LEN, mouseDescriptor);
   tinyusb_enable_interface(USB_INTERFACE_CDC, TUD_CDC_DESC_LEN, cdcDescriptor);
   USB.VID(0x1209); USB.PID(0x4D69);
   USB.manufacturerName("OMEGA"); USB.productName("Greaseweazle"); USB.serialNumber("GWOMEGA1");
@@ -737,6 +797,7 @@ void setup() {
   esp_timer_handle_t timer;
   esp_timer_create(&tick, &timer); esp_timer_start_periodic(timer, 1000);
   WiFi.persistent(false);
+  WiFi.setSleep(mouseIn);            // Bluetooth next to Wi-Fi needs the radio to take turns
   WiFi.setAutoReconnect(false);      // wifiLoop does it
   WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t i) {
     const uint8_t r = i.wifi_sta_disconnected.reason;
@@ -755,6 +816,7 @@ void setup() {
   blobs = xQueueCreate(12, sizeof(Blob *));
   xTaskCreatePinnedToCore(blobTask, "blob", 4096, nullptr, 1, nullptr, 0);
   xTaskCreatePinnedToCore(nasTask, "nas", 12288, nullptr, 1, nullptr, 0);
+  if (mouseIn) BleMouse::begin(NAME, mouseMoved);
   xTaskCreatePinnedToCore(netTask, "net", 10240, nullptr, 2, nullptr, 0);
 }
 void loop() { vTaskDelete(nullptr); }

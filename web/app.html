@@ -197,6 +197,7 @@ var AppLogic = (function () {
       loading: 'Loading…', loaded: 'Loaded into {0}', failed: 'Failed: {0}', busy_try: 'Amiga busy, try again',
       settings: 'Settings', system: 'System', fleet: 'Fleet', wifi: 'Wi-Fi', webdav: 'WebDAV', language: 'Language',
       skin: 'Skin', skin_s: 'Colours of this OMEGA-Floppy', skin_upload: 'Upload a skin (.gts)', save: 'Save',
+      mouse: 'Bluetooth mouse', mouse_on: 'Bluetooth mouse on', mouse_on_s: 'For a mouse or trackball with Bluetooth LE. The drive restarts.', mouse_q: 'Restart the drive?', mouse_pair: 'Pair a mouse', mouse_forget: 'Forget mice', mouse_none: 'nothing paired', mouse_pairing: 'looking for a new mouse', mouse_searching: 'waiting for your mouse', mouse_connected: 'connected', mouse_off: 'off', mouse_how: 'Put the mouse in pairing mode: choose a free channel and hold its button until the light blinks fast. Then press Pair.',
       saved: 'Saved', dav_on: 'WebDAV on', dav_host: 'NAS address', dav_port: 'Port', dav_user: 'User',
       dav_pass: 'Password', dav_path: 'Folder on the NAS', dav_ok: 'Connected to the NAS', dav_fail: 'NAS not reached: {0}',
       pass_kept: 'leave empty to keep it', firmware: 'Firmware', fw_update: 'Update firmware', fw_update_s: 'A omega-floppy-app.bin',
@@ -232,6 +233,7 @@ var AppLogic = (function () {
       loading: 'Laden…', loaded: 'Geladen in {0}', failed: 'Mislukt: {0}', busy_try: 'Amiga bezig, probeer het zo nog eens',
       settings: 'Instellingen', system: 'Systeem', fleet: 'Vloot', wifi: 'Wi-Fi', webdav: 'WebDAV', language: 'Taal',
       skin: 'Skin', skin_s: 'Kleuren van deze OMEGA-Floppy', skin_upload: 'Skin uploaden (.gts)', save: 'Opslaan',
+      mouse: 'Bluetooth-muis', mouse_on: 'Bluetooth-muis aan', mouse_on_s: 'Voor een muis of trackball met Bluetooth LE. De drive herstart.', mouse_q: 'Drive herstarten?', mouse_pair: 'Muis koppelen', mouse_forget: 'Muizen vergeten', mouse_none: 'niets gekoppeld', mouse_pairing: 'zoekt een nieuwe muis', mouse_searching: 'wacht op je muis', mouse_connected: 'verbonden', mouse_off: 'uit', mouse_how: 'Zet de muis in koppelstand: kies een vrij kanaal en houd de knop ingedrukt tot het lampje snel knippert. Druk dan op Muis koppelen.',
       saved: 'Opgeslagen', dav_on: 'WebDAV aan', dav_host: 'Adres van de NAS', dav_port: 'Poort', dav_user: 'Gebruiker',
       dav_pass: 'Wachtwoord', dav_path: 'Map op de NAS', dav_ok: 'Verbonden met de NAS', dav_fail: 'NAS niet bereikt: {0}',
       pass_kept: 'leeg laten om het te houden', firmware: 'Firmware', fw_update: 'Firmware bijwerken', fw_update_s: 'Een omega-floppy-app.bin',
@@ -1722,7 +1724,38 @@ var UI = (function () {
     }).catch(ui.fail);
   }
 
-  var PAGES = { skin: skinPage, webdav: davPage, wifi: wifiPage, system: systemPage, fleet: fleetPage };
+  function mousePage(view) {
+    back(view, ui.t('mouse'));
+    var line = row(ui.t('mouse'), '');
+    view.appendChild(line);
+    var on = ((ui.status || {}).mouse || {}).state !== 'off';
+    var swRow = ui.h('<div class="row set"><div><span class="t">' + ui.esc(ui.t('mouse_on')) + '</span><small>' + ui.esc(ui.t('mouse_on_s')) +
+      '</small></div><button class="sw' + (on ? ' on' : '') + '"></button></div>');
+    view.appendChild(swRow);
+    swRow.lastChild.onclick = function () {
+      ui.confirm(ui.t('mouse_q'), ui.t('restart_s'), ui.t('restart'), function () {
+        ui.post('/api/mouse?on=' + (on ? 0 : 1)).then(function () { ui.toast(ui.t('done_restart')); ui.go('more'); }).catch(ui.fail);
+      });
+    };
+    if (on) {
+      view.appendChild(ui.h('<p class="dim" style="font-size:var(--fs-s)">' + ui.esc(ui.t('mouse_how')) + '</p>'));
+      var pair = ui.h('<button class="btn primary" style="width:100%">' + ui.esc(ui.t('mouse_pair')) + '</button>');
+      pair.onclick = function () { ui.post('/api/mouse/pair').then(show).catch(ui.fail); };
+      view.appendChild(pair);
+      var forget = ui.h('<button class="btn danger" style="width:100%;margin-top:32px">' + ui.esc(ui.t('mouse_forget')) + '</button>');
+      forget.onclick = function () { ui.post('/api/mouse/forget').then(show).catch(ui.fail); };
+      view.appendChild(forget);
+    }
+    function show() {
+      return ui.api('/status').then(function (s) {
+        var m = s.mouse || {};
+        line.lastChild.textContent = m.state === 'connected' && m.name ? m.name : ui.t('mouse_' + m.state);
+      }).catch(function () {});
+    }
+    (function again() { if (line.isConnected) show().then(function () { setTimeout(again, 1500); }); })();
+  }
+
+  var PAGES = { mouse: mousePage, skin: skinPage, webdav: davPage, wifi: wifiPage, system: systemPage, fleet: fleetPage };
 
   ui.views.more = function (view, sub) {
     if (sub && PAGES[sub]) { PAGES[sub](view); return; }
@@ -1740,6 +1773,7 @@ var UI = (function () {
     if (ui.features.indexOf('skins') >= 0) view.appendChild(row(ui.t('skin'), '', function () { ui.go('more', 'skin'); }));
     if (ui.features.indexOf('webdav') >= 0) view.appendChild(row(ui.t('webdav'), '', function () { ui.go('more', 'webdav'); }));
     if (ui.features.indexOf('wifi') >= 0) view.appendChild(row(ui.t('home_wifi'), (ui.status || {}).ssid, function () { ui.go('more', 'wifi'); }));
+    if (ui.features.indexOf('mouse') >= 0) view.appendChild(row(ui.t('mouse'), ui.t('mouse_' + (((ui.status || {}).mouse || {}).state || 'off')), function () { ui.go('more', 'mouse'); }));
     if ('pace' in (ui.status || {})) {
       var sp = ui.h('<div class="row set"><div><span class="t">' + ui.esc(ui.t('speed')) + '</span><small>' + ui.esc(ui.t('speed_s')) +
         '</small></div><select class="input" style="width:auto;flex:none"></select></div>');
