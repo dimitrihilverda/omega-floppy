@@ -66,7 +66,12 @@ static bool connect() {
   if (!rm) return fail(4);
   const NimBLEAttValue desc = rm->readValue();
   hid_parse(desc.data(), desc.length(), &map_);
-  if (hid_map_kind(&map_) != HID_KIND_MOUSE) { NimBLEDevice::deleteBond(target); return fail(5); }
+  if (hid_map_kind(&map_) != HID_KIND_MOUSE) {
+    // Forget it only when it is new and has told what it is: a connection that falters here reads nothing, and that
+    // cost a mouse its pairing.
+    if (pairUntil && desc.length() && client->isConnected()) NimBLEDevice::deleteBond(target);
+    return fail(5);
+  }
   if (NimBLERemoteCharacteristic *pm = hid->getCharacteristic(PROTOCOL)) { const uint8_t whole = 1; pm->writeValue(&whole, 1, false); }
   int n = 0;
   for (NimBLERemoteCharacteristic *c : *hid->getCharacteristics(true)) {
