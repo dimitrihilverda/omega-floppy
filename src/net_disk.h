@@ -18,7 +18,7 @@ class DiskList {
   uint32_t seq = 0; Head now{};
   static bool good(const Head &h) { return h.magic == MAGIC && h.len <= ROOM; }
 public:
-  static constexpr uint32_t ROOM = 160 * 1024;
+  static constexpr uint32_t ROOM = 384 * 1024;      // some 9000 files; leaves 1.5 MB of the half for the firmware
   const uint8_t *data = nullptr;    // the newest one
   const char *why = "no list";      // there is none
   uint32_t crc() const { return now.crc; }
@@ -62,6 +62,8 @@ static constexpr uint8_t OUT = 0x02, IN = 0x82;      // DF1's: the chip has no r
 static FatView view;
 static volatile bool present = false;               // there is a disk in it, for the host
 static volatile uint32_t commands = 0, blocks = 0, failures = 0;
+static volatile uint32_t waitNas = 0, waitHost = 0, refused = 0;    // longest wait in ms for a piece of a file, for the host; transfers USB did not take
+static void longest(volatile uint32_t &w, uint32_t since) { const uint32_t t = millis() - since; if (t > w) w = t; }
 
 // ---- pieces of files: 32 KB, a cluster --------------------------------------------------
 struct Piece { enum S : uint8_t { FREE, WANTED, READY, FAILED }; volatile S state = FREE; uint32_t entry = 0, n = 0, asked = 0; uint8_t *mem = nullptr; };
@@ -95,12 +97,13 @@ static bool bytes(const FatView::Part &part, uint8_t *to) {
     if (s == Piece::READY) memcpy(to, p->mem + part.offset % FatView::CLUSTER, part.bytes);
     if (s == Piece::FAILED) p->state = Piece::FREE;
     xSemaphoreGive(pieces);
+    if (s != Piece::WANTED) longest(waitNas, from);
     if (s == Piece::READY) {        // and have the next one on its way
       if ((n + 1) * FatView::CLUSTER < view.at(part.entry).size && part.offset % FatView::CLUSTER == 0) want(part.entry, n + 1);
       return true;
     }
     if (s == Piece::FAILED) { if (again) return false; again = true; }
-    if (millis() - from > 20000) return false;       // Linux gives us 30 s
+    if (millis() - from > 20000) { longest(waitNas, from); return false; }       // Linux gives us 30 s
     if (s == Piece::WANTED) xSemaphoreTake(arrived, pdMS_TO_TICKS(200));
   }
 }
@@ -164,11 +167,13 @@ static void start(uint8_t ep, uint8_t *p, uint16_t n) {
   Transfer &t = todo[ep == IN];
   xSemaphoreTake(ep == IN ? inDone : outDone, 0);
   t = {ep, p, n, life};
-  usbd_defer_func([](void *a) { const Transfer &t = *(Transfer *)a; if (up && t.life == life) usbd_edpt_xfer(0, t.ep, t.p, t.n); }, &t, false);
+  usbd_defer_func([](void *a) { const Transfer &t = *(Transfer *)a; if (up && t.life == life && !usbd_edpt_xfer(0, t.ep, t.p, t.n)) refused = refused + 1; }, &t, false);
 }
 static bool finished(uint8_t ep) {                   // false: the bus has started anew
   const Transfer &t = todo[ep == IN];
-  while (!xSemaphoreTake(ep == IN ? inDone : outDone, pdMS_TO_TICKS(50))) if (t.life != life) return false;
+  const uint32_t from = millis();
+  while (!xSemaphoreTake(ep == IN ? inDone : outDone, pdMS_TO_TICKS(50))) if (t.life != life) { if (ep == IN) longest(waitHost, from); return false; }
+  if (ep == IN) longest(waitHost, from);
   return t.life == life;
 }
 static bool transfer(uint8_t ep, uint8_t *p, uint16_t n) { start(ep, p, n); return finished(ep); }

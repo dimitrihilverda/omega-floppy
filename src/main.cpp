@@ -34,7 +34,7 @@
 #include "ble_mouse.h"
 #include "fleet.h"
 
-#define FW_VERSION "0.22-disk1"
+#define FW_VERSION "0.22-disk2"
 static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
 
 #define FILE_IN_FLASH(sym, id) \
@@ -373,6 +373,12 @@ static bool whichDrive(int &d) {    // drive=1: DF1
   return false;
 }
 static bool panelHas = false;       // the touchscreen is filling it (fleet.h)
+static volatile bool listHas = false;     // the list of the NAS disk is being made in it (doDisk)
+static bool refuseBusy() {
+  if (listHas) refuse(409, dutch ? "De mappen van de NAS worden gelezen, probeer het over een minuut weer" : "The folders of the NAS are being read, try again in a minute", "busy");
+  else refuse(409, "another disk is on its way", "busy");
+  return true;
+}
 static size_t upLen; static int upDrive; static String upName;
 enum class Up { NOT_ADF, GOOD, BUSY, UNSAVED }; static Up up = Up::NOT_ADF;
 static void uploadPart() {
@@ -380,7 +386,7 @@ static void uploadPart() {
   if (u.status == UPLOAD_FILE_START) {
     const int size = web.clientContentLength();     // of the whole form, a little more than the disk
     upLen = 0; upName = u.filename; upDrive = two && web.arg("drive") == "1";
-    up = size < (int)GwDrive::ADF_SIZE || size > (int)GwDrive::ADF_SIZE + 4096 ? Up::NOT_ADF : loads || panelHas ? Up::BUSY : claim(upDrive) ? Up::GOOD : Up::UNSAVED;
+    up = size < (int)GwDrive::ADF_SIZE || size > (int)GwDrive::ADF_SIZE + 4096 ? Up::NOT_ADF : loads || panelHas || listHas ? Up::BUSY : claim(upDrive) ? Up::GOOD : Up::UNSAVED;
   } else if (u.status == UPLOAD_FILE_WRITE && up == Up::GOOD) {
     if (upLen + u.currentSize > GwDrive::ADF_SIZE) up = Up::NOT_ADF;
     else { memcpy(disk[spareFor(upDrive)] + upLen, u.buf, u.currentSize); upLen += u.currentSize; }
@@ -391,7 +397,7 @@ static void uploadDone() {
   int d;
   if (!whichDrive(d)) return;
   if (was == Up::UNSAVED) { refuseUnsaved(); return; }
-  if (was == Up::BUSY) return refuse(409, "another disk is on its way", "busy");
+  if (was == Up::BUSY) { refuseBusy(); return; }
   if (was != Up::GOOD || upLen != GwDrive::ADF_SIZE) return refuse(400, "not an ADF of 880 KB", "not_adf");
   insertDisk(d, upName, "");
   json(statusJson());
@@ -546,6 +552,16 @@ static void saveDue() {
 }
 static volatile int claimAsked = -1; static volatile bool claimed;
 static bool claimFromNas(int d) { claimAsked = d; while (claimAsked >= 0) delay(1); return claimed; }     // the net task owns the drives
+// The free memory for a disk, for the list of the NAS disk. DF1 is off then.
+static constexpr int FOR_LIST = 2;
+static bool claimForList() {
+  for (int i = 0; i < 40; i++, delay(500)) {
+    if (claimFromNas(FOR_LIST)) return true;
+    const int k = spareFor(0);
+    if (image[k].pending()) doSave(k);
+  }
+  return false;
+}
 static void doLoad(Job &j) {
   const int k = spareFor(j.drive);
   Image &m = image[k];
@@ -599,13 +615,23 @@ static String diskJson() {
   const FatView &v = NetDisk::view;
   return String("{\"on\":") + yes(diskOn) + ",\"state\":\"" + names[(int)diskIs] + "\",\"path\":" + quoted(diskDir) + ",\"files\":" + (diskIs == DiskIs::BUSY ? diskSeen : v.top.n ? v.top.n - 1 : 0) +
     ",\"mb\":" + v.top.used / 32 + ",\"full\":" + yes(diskFull) + ",\"in\":" + yes(NetDisk::present) + ",\"commands\":" + NetDisk::commands + ",\"blocks\":" + NetDisk::blocks +
-    ",\"failed\":" + NetDisk::failures + ",\"error\":" + quoted(diskError) + "}";
+    ",\"failed\":" + NetDisk::failures + ",\"usb\":[" + NetDisk::life + "," + NetDisk::waitNas + "," + NetDisk::waitHost + "," + NetDisk::refused + "],\"error\":" + quoted(diskError) + "}";
+}
+static void answer(Job *j) {
+  if (j->client.connected()) {      // a browser that has moved on needs no answer
+    if (j->kind == Job::LIST) doList(*j); else if (j->kind == Job::FILE) doFile(*j); else doProbe(*j);
+  }
+  j->client.stop();
+  delete j;
 }
 // Walks through all folders. A list that differs from the one in use goes to flash, and the board starts anew with it:
 // Linux never looks again at a disk it has open.
 static void doDisk(Job &j) {
   diskIs = DiskIs::BUSY; diskSeen = 0; diskError[0] = 0;
-  FatList l(arena, ARENA);
+  if (!claimForList()) { strlcpy(diskError, "a disk is on its way, or not saved yet: try again", sizeof diskError); diskIs = DiskIs::FAILED; return; }
+  uint8_t *mem = disk[spareFor(0)];
+  static_assert(DiskList::ROOM <= GwDrive::ADF_SIZE, "the list is made in the memory of a disk");
+  FatList l(mem, DiskList::ROOM);
   const String base = j.path == "/" ? String() : j.path;
   const uint32_t id = diskId(j.path);
   for (uint32_t i = 0; i < l.n(); i++) {
@@ -619,15 +645,18 @@ static void doDisk(Job &j) {
       strlcpy(diskError, nas.error.c_str(), sizeof diskError); diskIs = DiskIs::FAILED;
       return;
     }
+    // what cannot wait for minutes: the disk itself, saving, the pages of the browser. No LOAD comes while listHas is set.
     if (NetDisk::on) NetDisk::serve(diskPart);
+    saveDue();
+    for (Job *b; xQueuePeek(jobs, &b, 0) && (!b || b->kind != Job::LOAD);) { xQueueReceive(jobs, &b, 0); if (b) answer(b); }
   }
   const size_t len = l.finish();
   prefs.putBool("ndfull", l.full);
   if (diskDir != j.path) { diskDir = j.path; prefs.putString("ndpath", j.path); }    // only a folder that is there
-  if (diskList.data && NetDisk::on && id == diskList.server() && diskList.crc() == esp_rom_crc32_le(0, arena, len)) { diskFull = l.full; diskIs = DiskIs::READY; return; }
+  if (diskList.data && NetDisk::on && id == diskList.server() && diskList.crc() == esp_rom_crc32_le(0, mem, len)) { diskFull = l.full; diskIs = DiskIs::READY; return; }
   NetDisk::present = false;          // the old list may be where the new one goes
   delay(100);
-  if (!diskList.write(id, arena, len)) { strlcpy(diskError, "the list could not be stored", sizeof diskError); diskIs = DiskIs::FAILED; return; }
+  if (!diskList.write(id, mem, len)) { strlcpy(diskError, "the list could not be stored", sizeof diskError); diskIs = DiskIs::FAILED; return; }
   restartAt = millis() | 1;
 }
 static void nasTask(void *) {
@@ -637,23 +666,20 @@ static void nasTask(void *) {
     if (NetDisk::on && joined()) NetDisk::serve(diskPart);
     if (!xQueueReceive(jobs, &j, pdMS_TO_TICKS(500))) { nas.idle(); continue; }
     if (!j) continue;               // the NAS disk wants something
-    if (j->kind == Job::DISK) { doDisk(*j); diskAsked = false; delete j; continue; }
+    if (j->kind == Job::DISK) { doDisk(*j); listHas = restartAt; diskAsked = false; delete j; continue; }
     if (j->kind == Job::LOAD) {     // the net task puts it in the drive and answers
       doLoad(*j);
       fetched = j;
       while (fetched) delay(2);
       continue;
     }
-    if (j->client.connected()) {    // a browser that has moved on needs no answer
-      if (j->kind == Job::LIST) doList(*j); else if (j->kind == Job::FILE) doFile(*j); else doProbe(*j);
-    }
-    j->client.stop();
-    delete j;
+    answer(j);
   }
 }
 static bool triedLast[2] = {};      // a choice made by hand goes before the disk of last time
 static uint32_t lastNext = 0; static int lastTries[2] = {};
 static void loadsDone() {
+  if (claimAsked == FOR_LIST) { claimed = !two && !loads && !panelHas && !unsaved(0); if (claimed) listHas = true; claimAsked = -1; }
   if (claimAsked >= 0) { claimed = claim(claimAsked); claimAsked = -1; }
   Job *j = fetched;
   if (!j) return;
@@ -686,7 +712,7 @@ static void nasFile() {
 static void nasLoad() {
   String path; int d;
   if (!whichDrive(d) || !nasReady() || !nasPathOk(path)) return;
-  if (panelHas) return refuse(409, "another disk is on its way", "busy");
+  if (panelHas || listHas) { refuseBusy(); return; }
   triedLast[d] = true;
   ask(Job::LOAD, path, true, web.arg("original") == "1", d);
 }
@@ -829,7 +855,7 @@ static void setDisk() {
 // At the start there may be no list for this folder yet: then once, when there is Wi-Fi.
 static void diskLoop() {
   static bool tried = false;
-  if (tried || !joined() || diskIs != DiskIs::NONE) return;
+  if (tried || loads || !joined() || diskIs != DiskIs::NONE) return;
   tried = true;
   askDisk(diskDir);
 }
@@ -857,7 +883,7 @@ static void routes() {
   web.on("/api/testdisk", HTTP_POST, [] {
     int d;
     if (!whichDrive(d)) return;
-    if (loads || panelHas) return refuse(409, "another disk is on its way", "busy");
+    if (loads || panelHas || listHas) { refuseBusy(); return; }
     if (!claim(d)) { refuseUnsaved(); return; }
     makeTestDisk(disk[spareFor(d)], bootBin, bootBinEnd - bootBin); insertDisk(d, "Test disk", ""); if (!d) prefs.remove("last"); json(statusJson()); });
   web.on("/api/dav/status", HTTP_GET, nasSettings);
@@ -974,7 +1000,7 @@ static void wifiLoop() {
 }
 // After a restart: the disk of last time, from the NAS.
 static void lastDisk() {
-  if (loads || panelHas || !joined() || (int32_t)(millis() - lastNext) < 0) return;
+  if (loads || panelHas || listHas || !joined() || (int32_t)(millis() - lastNext) < 0) return;
   for (int d = 0; d < 1 + two; d++) {
     if (triedLast[d]) continue;
     const String last = prefs.isKey(LAST[d]) ? prefs.getString(LAST[d]) : String();
@@ -1029,7 +1055,7 @@ static void panelWork() {
   const int d = panelDrive;
   switch (p) {
     case Panel::STATE: panelState = {!d || two, slot[d].loaded, tud_mounted(), slot[d].loaded && !writable(d), slot[d].loadId, slot[d].name}; break;
-    case Panel::RESERVE: panelOk = !loads && !panelHas && claim(d); if (panelOk) panelHas = triedLast[d] = true; break;
+    case Panel::RESERVE: panelOk = !loads && !panelHas && !listHas && claim(d); if (panelOk) panelHas = triedLast[d] = true; break;
     case Panel::INSERT: panelHas = false; insertDisk(d, panelName, ""); break;
     case Panel::RELEASE: panelHas = false; break;
     case Panel::EJECT: triedLast[d] = true; ejectDisk(d); break;
