@@ -32,7 +32,7 @@
 #include "ble_mouse.h"
 #include "fleet.h"
 
-#define FW_VERSION "0.20-fleet1"
+#define FW_VERSION "0.20-fleet2"
 static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
 
 #define FILE_IN_FLASH(sym, id) \
@@ -948,7 +948,9 @@ void setup() {
   esp_timer_create(&tick, &timer); esp_timer_start_periodic(timer, 1000);
   // Coming later is not enough: a Linux that starts after us numbers what it finds in the order of the hub's sockets.
   // So when it has seen us we leave the bus and come back. The modem does the same and is back after 4 s, before us.
+  // Not at once: a real Greaseweazle on the same hub, still to be numbered, would get the number we leave.
   while (!tud_mounted()) delay(5);
+  delay(3000);
   if (stopUsb) return;
   tud_disconnect();
   delay(7000);
