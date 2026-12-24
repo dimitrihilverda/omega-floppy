@@ -83,4 +83,3 @@ static uint16_t descriptor(uint8_t *dst, uint8_t *itf) {
 static usbd_class_driver_t ours;
 static void begin(const Tell &t) { tell = t; ours = driver(); tinyusb_enable_interface(USB_INTERFACE_CUSTOM, TUD_CDC_DESC_LEN, descriptor); }
 }
-extern "C" usbd_class_driver_t const *usbd_app_driver_get_cb(uint8_t *count) { *count = SecondPort::tell.sent ? 1 : 0; return &SecondPort::ours; }

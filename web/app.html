@@ -197,6 +197,7 @@ var AppLogic = (function () {
       loading: 'Loading…', loaded: 'Loaded into {0}', failed: 'Failed: {0}', busy_try: 'Amiga busy, try again',
       settings: 'Settings', system: 'System', fleet: 'Fleet', wifi: 'Wi-Fi', webdav: 'WebDAV', language: 'Language',
       skin: 'Skin', skin_s: 'Colours of this OMEGA-Floppy', skin_upload: 'Upload a skin (.gts)', save: 'Save',
+      ndisk: 'NAS as a disk', ndisk_on: 'NAS as a disk on', ndisk_on_s: 'TheA1200 sees a folder of your NAS as a second USB stick. Read only. The drive restarts.', ndisk_dir: 'Folder, within the one of WebDAV', ndisk_refresh: 'Refresh', ndisk_how: 'New files on the NAS show up after Refresh. Do that between games: the drive restarts when something has changed. Then switch TheA1200 off and on.', ndisk_off: 'off', ndisk_none: 'no list yet', ndisk_busy: 'reading the folders: {0}', ndisk_ready: '{0} files and folders, {1} MB', ndisk_failed: 'failed: {0}', ndisk_full: 'Not everything fits: choose a smaller folder.', 
       mouse: 'Bluetooth mouse', mouse_on: 'Bluetooth mouse on', mouse_on_s: 'For a mouse or trackball with Bluetooth LE. The drive restarts.', mouse_q: 'Restart the drive?', mouse_pair: 'Pair a mouse', mouse_forget: 'Forget mice', mouse_none: 'nothing paired', mouse_pairing: 'looking for a new mouse', mouse_searching: 'waiting for your mouse', mouse_connected: 'connected', mouse_off: 'off', mouse_how: 'Put the mouse in pairing mode: choose a free channel and hold its button until the light blinks fast. Then press Pair.',
       saved: 'Saved', dav_on: 'WebDAV on', dav_host: 'NAS address', dav_port: 'Port', dav_user: 'User',
       dav_pass: 'Password', dav_path: 'Folder on the NAS', dav_ok: 'Connected to the NAS', dav_fail: 'NAS not reached: {0}',
@@ -233,6 +234,7 @@ var AppLogic = (function () {
       loading: 'Laden…', loaded: 'Geladen in {0}', failed: 'Mislukt: {0}', busy_try: 'Amiga bezig, probeer het zo nog eens',
       settings: 'Instellingen', system: 'Systeem', fleet: 'Vloot', wifi: 'Wi-Fi', webdav: 'WebDAV', language: 'Taal',
       skin: 'Skin', skin_s: 'Kleuren van deze OMEGA-Floppy', skin_upload: 'Skin uploaden (.gts)', save: 'Opslaan',
+      ndisk: 'NAS als schijf', ndisk_on: 'NAS als schijf aan', ndisk_on_s: 'TheA1200 ziet een map van je NAS als tweede USB-stick. Alleen lezen. De drive herstart.', ndisk_dir: 'Map, binnen die van WebDAV', ndisk_refresh: 'Vernieuwen', ndisk_how: 'Nieuwe bestanden op de NAS verschijnen na Vernieuwen. Doe dat tussen twee spellen: de drive herstart als er iets veranderd is. Zet daarna TheA1200 uit en aan.', ndisk_off: 'uit', ndisk_none: 'nog geen lijst', ndisk_busy: 'leest de mappen: {0}', ndisk_ready: '{0} bestanden en mappen, {1} MB', ndisk_failed: 'mislukt: {0}', ndisk_full: 'Niet alles past erop: kies een kleinere map.', 
       mouse: 'Bluetooth-muis', mouse_on: 'Bluetooth-muis aan', mouse_on_s: 'Voor een muis of trackball met Bluetooth LE. De drive herstart.', mouse_q: 'Drive herstarten?', mouse_pair: 'Muis koppelen', mouse_forget: 'Muizen vergeten', mouse_none: 'niets gekoppeld', mouse_pairing: 'zoekt een nieuwe muis', mouse_searching: 'wacht op je muis', mouse_connected: 'verbonden', mouse_off: 'uit', mouse_how: 'Zet de muis in koppelstand: kies een vrij kanaal en houd de knop ingedrukt tot het lampje snel knippert. Druk dan op Muis koppelen.',
       saved: 'Opgeslagen', dav_on: 'WebDAV aan', dav_host: 'Adres van de NAS', dav_port: 'Poort', dav_user: 'Gebruiker',
       dav_pass: 'Wachtwoord', dav_path: 'Map op de NAS', dav_ok: 'Verbonden met de NAS', dav_fail: 'NAS niet bereikt: {0}',
@@ -1859,7 +1861,40 @@ var UI = (function () {
     (function again() { if (line.isConnected) show().then(function () { setTimeout(again, 1500); }); })();
   }
 
-  var PAGES = { mouse: mousePage, skin: skinPage, webdav: davPage, wifi: wifiPage, system: systemPage, fleet: fleetPage };
+  // a folder of the NAS as a USB disk: its switch, which folder, and reading the folders again
+  function diskLine(d) { return ui.t('ndisk_' + (d.state || 'off'), d.state === 'failed' ? d.error : d.files, d.mb); }
+  function diskPage(view) {
+    back(view, ui.t('ndisk'));
+    var d = (ui.status || {}).netdisk || {};
+    var line = row(ui.t('ndisk'), diskLine(d)), note = ui.h('<p class="dim" style="font-size:var(--fs-s)"></p>');
+    view.appendChild(line);
+    function send(on) {
+      ui.post('/api/netdisk?' + ui.q({ on: on, path: dir.input.value || '/' })).then(function () { return ui.refresh(); }).then(function () { ui.render(); }).catch(ui.fail);
+    }
+    var swRow = ui.h('<div class="row set"><div><span class="t">' + ui.esc(ui.t('ndisk_on')) + '</span><small>' + ui.esc(ui.t('ndisk_on_s')) +
+      '</small></div><button class="sw' + (d.on ? ' on' : '') + '"></button></div>');
+    swRow.lastChild.onclick = function () {
+      ui.confirm(ui.t('mouse_q'), ui.t('restart_s'), ui.t('restart'), function () { send(d.on ? 0 : 1); });
+    };
+    view.appendChild(swRow);
+    var dir = field(ui.t('ndisk_dir'), 'text', d.path || '/', '/');
+    view.appendChild(dir.el);
+    if (d.on) {
+      var again = ui.h('<button class="btn primary" style="width:100%">' + ui.esc(ui.t('ndisk_refresh')) + '</button>');
+      again.onclick = function () { send(1); };
+      view.appendChild(again);
+    }
+    view.appendChild(note);
+    (function show() {
+      ui.api('/status').then(function (s) {
+        var n = s.netdisk || {};
+        line.lastChild.textContent = diskLine(n);
+        note.textContent = (n.state === 'ready' && n.error ? ui.t('ndisk_failed', n.error) + '. ' : '') + (n.full ? ui.t('ndisk_full') + ' ' : '') + ui.t('ndisk_how');
+      }).catch(function () {}).then(function () { if (line.isConnected) setTimeout(show, 1500); });
+    })();
+  }
+
+  var PAGES = { netdisk: diskPage, mouse: mousePage, skin: skinPage, webdav: davPage, wifi: wifiPage, system: systemPage, fleet: fleetPage };
 
   ui.views.more = function (view, sub) {
     if (sub && PAGES[sub]) { PAGES[sub](view); return; }
@@ -1876,6 +1911,7 @@ var UI = (function () {
     if (ui.features.indexOf('lang') >= 0) view.appendChild(lang);
     if (ui.features.indexOf('skins') >= 0) view.appendChild(row(ui.t('skin'), '', function () { ui.go('more', 'skin'); }));
     if (ui.features.indexOf('webdav') >= 0) view.appendChild(row(ui.t('webdav'), '', function () { ui.go('more', 'webdav'); }));
+    if (ui.features.indexOf('netdisk') >= 0) view.appendChild(row(ui.t('ndisk'), diskLine((ui.status || {}).netdisk || {}), function () { ui.go('more', 'netdisk'); }));
     if (ui.features.indexOf('wifi') >= 0) view.appendChild(row(ui.t('home_wifi'), (ui.status || {}).ssid, function () { ui.go('more', 'wifi'); }));
     if (ui.features.indexOf('mouse') >= 0) view.appendChild(row(ui.t('mouse'), ui.t('mouse_' + (((ui.status || {}).mouse || {}).state || 'off')), function () { ui.go('more', 'mouse'); }));
     if ('pace' in (ui.status || {})) {

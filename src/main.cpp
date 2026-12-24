@@ -28,6 +28,7 @@
 #include <soc/usb_serial_jtag_reg.h>
 #include "gw_drive.h"
 #include "second_port.h"
+#include "net_disk.h"
 #include "save_file.h"
 #include "test_disk.h"
 #include "ble_mouse.h"
@@ -73,6 +74,8 @@ public:
 static PageServer web;
 static DNSServer dns;
 static Preferences prefs;
+// Of the two extras on the plug one can be on: DF1 or the NAS disk.
+extern "C" usbd_class_driver_t const *usbd_app_driver_get_cb(uint8_t *count) { *count = SecondPort::tell.sent || NetDisk::on; return NetDisk::on ? &NetDisk::ours : &SecondPort::ours; }
 static GwDrive drive, *drives[2] = {&drive, nullptr};
 static bool two = false;            // DF1 is on (set at the start): a second Greaseweazle on the same plug
 static SemaphoreHandle_t driveLock;
@@ -134,7 +137,7 @@ extern "C" bool __wrap_dcd_edpt_open(uint8_t port, tusb_desc_endpoint_t const *d
   if (!part || part > 4) return true;
   static uint32_t next = 0;
   if (part == 1) next = (USB0.gnptxfsiz & 0xffff) + (USB0.gnptxfsiz >> 16);
-  const uint32_t want = d->bmAttributes.xfer != TUSB_XFER_BULK ? 16 : two ? 64 : 128, size = next + want <= 240 ? want : 16;
+  const uint32_t want = d->bmAttributes.xfer != TUSB_XFER_BULK ? 16 : two || NetDisk::on ? 64 : 128, size = next + want <= 240 ? want : 16;
   USB0.dieptxf[part - 1] = size << 16 | next;
   next += size;
   return true;
@@ -256,6 +259,7 @@ static String ssid, wifiPass, nasHost, nasUser, nasPass, nasDir, skin, favs;
 static int8_t txPower;              // quarter dBm, /api/txpower: these boards may do better below full power
 static bool nasOn, nasHttps, dutch;
 static uint16_t nasPort;
+static bool diskOn; static String diskDir;     // a folder of the NAS as a USB disk (net_disk.h)
 static void readSettings() {
   prefs.begin("floppy");
   auto s = [](const char *k, const char *d = "") { return prefs.isKey(k) ? prefs.getString(k, d) : String(d); };
@@ -265,6 +269,7 @@ static void readSettings() {
   pace = prefs.getUShort("pace", 260); txPower = prefs.getChar("txp", 78);
   for (int d : {0, 1}) protect[d] = prefs.getBool(WP[d], true);
   two = prefs.getBool("df1", false);
+  diskOn = !two && prefs.getBool("ndisk", false); diskDir = s("ndpath", "/");
   dutch = prefs.getBool("nl", false); skin = s("skin"); favs = s("favs");
 }
 
@@ -335,6 +340,7 @@ static String driveJson(const GwDrive &g) {
   return String("{\"cmds\":") + g.stats.cmds + ",\"reads\":" + g.stats.reads + ",\"bad\":" + g.stats.badCmds + ",\"writes\":" + g.stats.writes +
     ",\"sectors\":" + g.stats.sectors + ",\"refused\":" + g.stats.badSectors + ",\"odd\":" + g.stats.odd + ",\"resyncs\":" + g.stats.resyncs + ",\"last\":" + g.lastCmd + "}";
 }
+static String diskJson();
 static String statusJson() {
   const Slot &a = slot[0], &b = slot[1];
   const Image &m = image[bufferOf(0)];
@@ -346,13 +352,13 @@ static String statusJson() {
       ",\"pending\":" + yes(image[1].pending()) + ",\"gw\":" + driveJson(*drives[1]) : String()) + "},\"amiga\":" + yes(tud_mounted()) +
     ",\"mode\":\"wifi\",\"devname\":\"" + HOST + "\",\"ssid\":" + quoted(ssid) + ",\"ip\":\"" + address() +
     "\",\"rssi\":" + (joined() ? WiFi.RSSI() : 0) + ",\"wifi_error\":\"" + (joined() || !wifiError ? "" : wifiError == 1 ? "password" : "not_found") + "\",\"mouse\":{\"state\":\"" + BleMouse::state() + "\",\"name\":" + quoted(BleMouse::name()) + ",\"moves\":" + BleMouse::reports + ",\"sent\":" + mouseSent + ",\"missed\":" + mouseMissed + ",\"error\":" + BleMouse::lastError + ",\"code\":" + BleMouse::lastCode + ",\"seen\":" + BleMouse::seen + ",\"tries\":" + BleMouse::tries + "},\"fleet\":{\"heard\":" + Fleet::heard + ",\"pushes\":" + Fleet::pushes + "},\"wifi\":" + wifiState() + ",\"heap\":" + ESP.getFreeHeap() + ",\"heap_low\":" + ESP.getMinFreeHeap() + ",\"psram\":" + ESP.getFreePsram() +
-    ",\"pace\":" + pace + ",\"txpower\":" + txPower + ",\"held\":[" + slowest[0] + "," + slowest[1] + "," + slowest[2] + "," + slowest[3] + "," + slowest[4] + "],\"uptime\":" + millis() / 1000 + ",\"loading\":" + loads +
+    ",\"netdisk\":" + diskJson() + ",\"pace\":" + pace + ",\"txpower\":" + txPower + ",\"held\":[" + slowest[0] + "," + slowest[1] + "," + slowest[2] + "," + slowest[3] + "," + slowest[4] + "],\"reset\":" + (int)esp_reset_reason() + ",\"uptime\":" + millis() / 1000 + ",\"loading\":" + loads +
     ",\"gw\":" + driveJson(drive) + "}";
 }
 static void infoJson() {
   json(String("{\"device\":\"") + NAME + "\",\"firmware\":\"" FW_VERSION "\",\"lang\":\"" + (dutch ? "nl" : "en") +
     "\",\"drive_names\":[\"DF0\"" + (two ? ",\"DF1\"" : "") + "],\"heap_free\":" + ESP.getFreeHeap() + ",\"psram_free\":" + ESP.getFreePsram() +
-    ",\"features\":[\"drives\",\"webdav\",\"skins\",\"testdisk\",\"ota\",\"wifi\",\"lang\",\"mouse\",\"wp\",\"save\"" + (two ? ",\"df1\"" : "") + "]}");
+    ",\"features\":[\"drives\",\"webdav\",\"skins\",\"testdisk\",\"ota\",\"wifi\",\"lang\",\"mouse\",\"wp\",\"save\",\"netdisk\"" + (two ? ",\"df1\"" : "") + "]}");
 }
 
 // ---- a disk from the browser ----------------------------------------------------------
@@ -393,7 +399,7 @@ static void uploadDone() {
 
 // ---- the NAS ---------------------------------------------------------------------------
 struct Job {
-  enum Kind { LIST, FILE, LOAD, PROBE } kind;
+  enum Kind { LIST, FILE, LOAD, PROBE, DISK } kind;
   String path, host, user, pass, dir;   // copies: the settings may change meanwhile
   uint16_t port; bool https;
   bool browser;                     // false: the last disk, after a restart
@@ -576,11 +582,62 @@ static void doProbe(Job &j) {
   head(j.client, 200, "application/json");
   sendAll(j.client, String("{\"ok\":true,\"connected\":") + yes(there) + ",\"error\":" + quoted(nas.error) + "}");
 }
+// ---- the NAS as a disk ------------------------------------------------------------------
+static DiskList diskList;
+enum class DiskIs { OFF, NONE, BUSY, READY, FAILED };     // NONE: no list yet
+static volatile DiskIs diskIs = DiskIs::OFF; static volatile bool diskAsked = false, diskFull = false;
+static volatile uint32_t diskSeen = 0; static char diskError[96] = "";
+static NasServer diskServer; static String diskBase;     // of the list in use: the settings may have changed since
+static bool diskPart(uint32_t e, uint32_t size, uint32_t from, uint32_t n, uint8_t *to) {
+  const bool ok = nas.part(diskServer, diskBase + NetDisk::view.path(e).c_str(), size, from, n, to);
+  strlcpy(diskError, ok ? "" : nas.error.c_str(), sizeof diskError);
+  return ok;
+}
+static uint32_t diskId(const String &folder) { return serverId(nasHost, nasPort, nasHttps, nasUser, nasDir + "\n" + folder); }
+static String diskJson() {
+  static const char *const names[] = {"off", "none", "busy", "ready", "failed"};
+  const FatView &v = NetDisk::view;
+  return String("{\"on\":") + yes(diskOn) + ",\"state\":\"" + names[(int)diskIs] + "\",\"path\":" + quoted(diskDir) + ",\"files\":" + (diskIs == DiskIs::BUSY ? diskSeen : v.top.n ? v.top.n - 1 : 0) +
+    ",\"mb\":" + v.top.used / 32 + ",\"full\":" + yes(diskFull) + ",\"in\":" + yes(NetDisk::present) + ",\"commands\":" + NetDisk::commands + ",\"blocks\":" + NetDisk::blocks +
+    ",\"failed\":" + NetDisk::failures + ",\"error\":" + quoted(diskError) + "}";
+}
+// Walks through all folders. A list that differs from the one in use goes to flash, and the board starts anew with it:
+// Linux never looks again at a disk it has open.
+static void doDisk(Job &j) {
+  diskIs = DiskIs::BUSY; diskSeen = 0; diskError[0] = 0;
+  FatList l(arena, ARENA);
+  const String base = j.path == "/" ? String() : j.path;
+  const uint32_t id = diskId(j.path);
+  for (uint32_t i = 0; i < l.n(); i++) {
+    if (!l.isDir(i)) continue;
+    l.begin(i);
+    if (l.full) continue;           // an empty folder: this one did not fit any more
+    const String p = base + l.path(i).c_str();
+    if (!nas.list(j.server(), p, [&](const Propfind::Item &e) {
+          if (e.name[0] == '.' || e.name[0] == '@' || e.name == "#recycle") return;      // what a NAS keeps for itself
+          l.add(e.name, e.size, e.dir); diskSeen = l.n() - 1; })) {
+      strlcpy(diskError, nas.error.c_str(), sizeof diskError); diskIs = DiskIs::FAILED;
+      return;
+    }
+    if (NetDisk::on) NetDisk::serve(diskPart);
+  }
+  const size_t len = l.finish();
+  prefs.putBool("ndfull", l.full);
+  if (diskDir != j.path) { diskDir = j.path; prefs.putString("ndpath", j.path); }    // only a folder that is there
+  if (diskList.data && NetDisk::on && id == diskList.server() && diskList.crc() == esp_rom_crc32_le(0, arena, len)) { diskFull = l.full; diskIs = DiskIs::READY; return; }
+  NetDisk::present = false;          // the old list may be where the new one goes
+  delay(100);
+  if (!diskList.write(id, arena, len)) { strlcpy(diskError, "the list could not be stored", sizeof diskError); diskIs = DiskIs::FAILED; return; }
+  restartAt = millis() | 1;
+}
 static void nasTask(void *) {
   for (;;) {
     Job *j;
     saveDue();
+    if (NetDisk::on && joined()) NetDisk::serve(diskPart);
     if (!xQueueReceive(jobs, &j, pdMS_TO_TICKS(500))) { nas.idle(); continue; }
+    if (!j) continue;               // the NAS disk wants something
+    if (j->kind == Job::DISK) { doDisk(*j); diskAsked = false; delete j; continue; }
     if (j->kind == Job::LOAD) {     // the net task puts it in the drive and answers
       doLoad(*j);
       fetched = j;
@@ -749,9 +806,32 @@ static void setProtect() {
 }
 static void setSecondDrive() {
   const bool on = web.arg("on") == "1";
+  if (on && diskOn) return refuse(409, dutch ? "Zet eerst de NAS als schijf uit: samen past niet op de USB-stekker" : "First switch off the NAS as a disk: the USB plug has no room for both", "netdisk_on");
   prefs.putBool("df1", on);
   json(String("{\"ok\":true,\"on\":") + yes(on) + ",\"next\":" + quoted(on == two ? "" : dutch ? "OMEGA-Floppy herstart nu. Zet daarna TheA1200 uit en aan." : "OMEGA-Floppy restarts now. Then switch TheA1200 off and on.") + "}");
   if (on != two) restartSoon();
+}
+
+static void askDisk(const String &folder) { if (!diskAsked) { diskAsked = true; if (!ask(Job::DISK, folder, false)) diskAsked = false; } }
+static void setDisk() {
+  const bool on = web.arg("on") == "1";
+  String p = diskDir;
+  if (on) {
+    if (two) return refuse(409, dutch ? "Zet eerst DF1 uit: samen past niet op de USB-stekker" : "First switch off DF1: the USB plug has no room for both", "df1_on");
+    if (!nasReady() || !nasPathOk(p)) return;
+    while (p.length() > 1 && p.endsWith("/")) p.remove(p.length() - 1);
+    if (diskAsked) return refuse(409, "the folders are being read already", "busy");
+  }
+  prefs.putBool("ndisk", on); diskOn = on;
+  if (on) askDisk(p); else if (NetDisk::on) restartSoon(); else diskIs = DiskIs::OFF;
+  json(diskJson());
+}
+// At the start there may be no list for this folder yet: then once, when there is Wi-Fi.
+static void diskLoop() {
+  static bool tried = false;
+  if (tried || !joined() || diskIs != DiskIs::NONE) return;
+  tried = true;
+  askDisk(diskDir);
 }
 
 static void routes() {
@@ -773,6 +853,7 @@ static void routes() {
   web.on("/eject", HTTP_POST, [] { int d; if (!whichDrive(d)) return; triedLast[d] = true; ejectDisk(d); json(statusJson()); });
   web.on("/api/disk/wp", HTTP_POST, setProtect);
   web.on("/api/df1", HTTP_POST, setSecondDrive);
+  web.on("/api/netdisk", HTTP_POST, setDisk);
   web.on("/api/testdisk", HTTP_POST, [] {
     int d;
     if (!whichDrive(d)) return;
@@ -980,7 +1061,7 @@ static void netTask(void *) {
     wifiLoop(); timed(0);
     web.serve(); timed(1);
     scanDone(); timed(2);
-    loadsDone(); lastDisk(); panelWork(); timed(3);
+    loadsDone(); lastDisk(); diskLoop(); panelWork(); timed(3);
     if (restartAt && millis() - restartAt > 500 && (!pending() || millis() - restartAt > 45000)) ESP.restart();
     delay(2); timed(4);
   }
@@ -997,6 +1078,21 @@ void setup() {
   for (auto &d : disk) d = (uint8_t *)ps_malloc(GwDrive::ADF_SIZE);
   arena = (uint8_t *)ps_malloc(ARENA);
   const bool memory = disk[0] && disk[1] && arena;
+  diskList.begin(diskId(diskDir));
+  if (diskOn) {
+    diskIs = DiskIs::NONE; diskFull = prefs.getBool("ndfull", false);
+    const bool mine = nasOn && diskList.mine;
+    if (mine && !diskList.data) strlcpy(diskError, diskList.why, sizeof diskError);
+    else if (mine && !NetDisk::view.open(diskList.data)) strlcpy(diskError, "the list makes no sense", sizeof diskError);
+    else if (mine && !NetDisk::memory()) strlcpy(diskError, "not enough memory", sizeof diskError);
+    if (mine && diskError[0]) diskIs = DiskIs::FAILED;       // and not once more by itself: that could go on for ever
+    if (mine && !diskError[0]) {
+      diskIs = DiskIs::READY;
+      diskServer = {nasHost, nasUser, nasPass, nasDir, nasPort, nasHttps};
+      diskBase = diskDir == "/" ? String() : diskDir;
+      NetDisk::on = true;            // before the first request for it can come
+    } else NetDisk::view = FatView();
+  }
   if (two) drives[1] = new GwDrive;
   if (memory && !prefs.isKey("last")) {           // a new board, or the test disk was in; after an eject it stays empty
     makeTestDisk(disk[0], bootBin, bootBinEnd - bootBin);
@@ -1032,6 +1128,7 @@ void setup() {
   if (mouseIn) tinyusb_enable_interface(USB_INTERFACE_HID, TUD_HID_DESC_LEN, mouseDescriptor);
   tinyusb_enable_interface(USB_INTERFACE_CDC, TUD_CDC_DESC_LEN, cdcDescriptor);
   if (two) startSecondPort();
+  if (NetDisk::on) NetDisk::begin([] { Job *none = nullptr; xQueueSendToFront(jobs, &none, 0); });
   USB.VID(0x1209); USB.PID(0x4D69);
   USB.manufacturerName("OMEGA"); USB.productName("Greaseweazle"); USB.serialNumber("GWOMEGA1");
   USB.begin();
@@ -1046,6 +1143,7 @@ void setup() {
   if (stopUsb) return;
   tud_disconnect();
   delay(7000);
+  NetDisk::present = NetDisk::on;     // not before: Linux would lose a disk it has just opened
   if (!stopUsb) tud_connect();
 }
 void loop() { vTaskDelete(nullptr); }

@@ -30,6 +30,19 @@ public:
     if (code == 200 && size && http.getSize() >= 0 && (uint32_t)http.getSize() != size) { drop(); error = "wrong size"; return false; }
     return finish(code, 200, data);
   }
+  // Part of a file of `size` bytes, over the connection of the part before.
+  bool part(const NasServer &s, const String &path, uint32_t size, uint32_t from, uint32_t n, uint8_t *to) {
+    size_t len = 0;
+    const int code = request(s, fullPath(s, path), [&] {
+      static const char *wanted[] = {"Content-Range"};
+      http.collectHeaders(wanted, 1);
+      http.addHeader("Range", "bytes=" + String(from) + "-" + String(from + n - 1));
+      return http.GET();
+    });
+    if (code == 200) { drop(); last = code; error = "this NAS does not send parts of files"; return false; }
+    if (code == 206 && !http.header("Content-Range").endsWith("/" + String(size))) { drop(); last = code; error = "a file on the NAS has changed: refresh the disk"; return false; }
+    return finish(code, 206, [&](const uint8_t *d, size_t k) { if (len + k > n) return false; memcpy(to + len, d, k); len += k; return true; }) && len == n;
+  }
   bool missing() const { return last == 404; }                    // the last get: there is no such file
   // A file to the NAS. One that is there already is only replaced by move(), so a transfer that breaks off harms nothing.
   bool put(const NasServer &s, const String &path, size_t n, std::function<void(uint8_t *, size_t)> fill, std::function<void()> rewind) {
