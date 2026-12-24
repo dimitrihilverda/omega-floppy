@@ -5,7 +5,8 @@ DD drive, so the emulator treats it as a real drive on DF0. You choose the disk 
 
 - Standard Amiga disks: `.adf`, 880 KB (901,120 bytes)
 - From a WebDAV server (most NAS brands have one) over HTTP or HTTPS, or uploaded from your phone or computer
-- **Read-only** for now: games cannot save to the disk
+- Read-only until you say otherwise. **Saving is a test function**: see [Saving](#saving-test-function)
+- Shows up in the Fleet of a Gotek touchscreen, which can put disks in it
 - One drive, DF0
 
 [Install from your browser](https://retroshop.hilverda.eu/tools/omega-flasher) ·
@@ -81,6 +82,31 @@ curl -F firmware=@omega-floppy-app.bin http://omega-floppy.local/api/system/ota
 
 Your settings stay. The drive restarts, so do this between games.
 
+## Saving (test function)
+
+This has not been tried on a real TheA1200 yet, only on the bench. Do not trust it with anything you cannot miss.
+
+Switch off **Write protect** for a disk from the NAS, and the Amiga can write to it. Your changes go into a file of their own next to it,
+`<disk>.adf.save`. The original `.adf` is never written. Load the disk again and your changes are laid over it; **Load original**
+gives you the untouched disk.
+
+- The NAS account needs permission to write in that folder.
+- Keep the power on until the page says that your changes are on the NAS.
+- Uploaded disks cannot be saved to.
+
+## With a Gotek touchscreen
+
+Do you have the [Gotek Touchscreen interface](https://github.com/mesarim/Gotek-Touchscreen-interface)? On the same network OMEGA-Floppy appears
+in its Fleet by itself, and you can send a disk to it or take one out from the screen.
+
+## Together with other USB boards
+
+Linux numbers serial ports in the order in which they appear, and a menu item may count on that number. So a few seconds after power-on
+the drive leaves the USB bus for a moment and comes back after an [OMEGA Modem](https://github.com/dimitrihilverda/omega-modem) (v1.5-beta or newer).
+The modem is then `/dev/ttyACM0` and the drive `/dev/ttyACM1`. A real Greaseweazle on the same hub came third here.
+
+After switching TheA1200 on, wait about 20 seconds in the carousel. Switch it off and on again after you update or replug a board.
+
 ## A Bluetooth mouse or trackball
 
 All USB ports in use? The board can also be the mouse, next to the drive. It is off until you switch it on.
@@ -104,7 +130,7 @@ Logitech MX Ergo. Wi-Fi and Bluetooth share one antenna, so the web page can be 
 | What you see | Try this |
 |---|---|
 | Music stutters while a game loads | Try a lower speed under **More > Loading speed**. |
-| The game never starts, no disk activity | Start the item again with the board plugged in. Unplug a real Greaseweazle |
+| The game never starts, no disk activity | Wait about 20 seconds after power-on, then start the item again with the board plugged in. Unplug a real Greaseweazle |
 | Not sure if it is the drive or the game | Press **Test disk** on the Drives tab and start an item. The screen turns green from the top; all green means that every track was read correctly, red marks an error |
 | The NAS shows nothing | Check the folder and password under More > WebDAV; saving also tests the connection. The board trusts any HTTPS certificate |
 | The page says that the Wi-Fi password is wrong | Type it again under More > Home Wi-Fi, or at http://192.168.4.1/wifi on the `OMEGA-Floppy` network |
@@ -115,12 +141,12 @@ Logitech MX Ergo. Wi-Fi and Bluetooth share one antenna, so the web page can be 
 ## Security
 
 The web page has no password: anyone on your home network can change disks. The NAS password is stored
-on the board unencrypted, so use a separate, read-only account for it. Do not open the page to the internet.
+on the board unencrypted, so use a separate account for it that can reach only your disks. Read-only is enough, unless you want to save. Do not open the page to the internet.
 
 ## For developers
 
 - `src/gw_drive.h` the emulated drive, without hardware code; `src/main.cpp` USB, Wi-Fi and the web API
-- `src/nas.h`, `src/propfind.h` the WebDAV client; `src/list_cache.h` the kept game list; `src/ble_mouse.cpp`, `src/hid_report.c` the Bluetooth mouse (with [NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino)); `web/app.html` the web app in the OMEGA house style, `web/wifi.html` the setup page
+- `src/nas.h`, `src/propfind.h` the WebDAV client; `src/list_cache.h` the kept game list; `src/save_file.h` the file with your changes; `src/fleet.h` the touchscreen's Fleet; `src/ble_mouse.cpp`, `src/hid_report.c` the Bluetooth mouse (with [NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino)); `web/app.html` the web app in the OMEGA house style, `web/wifi.html` the setup page
 - `disk/boot.s` the self-checking test disk
 - `test/propfind_test.cpp` tests the folder reader; `test/host_test.cpp` runs FloppyBridge itself against `gw_drive.h` on a PC; `test/usb_test.py` reads the test disk back from a real board
 - Build: `python -m platformio run` makes `.pio/build/supermini/merged.bin`, to flash at `0x0`. `tools/package.py` makes the release files
