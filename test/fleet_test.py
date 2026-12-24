@@ -40,9 +40,26 @@ r, _ = talk(cmd(0x01) , 238); check('no saves', len(r) == 238 and r[:4] == b'SV1
 r, _ = talk(cmd(0x02), 21); check('state', len(r) == 21 and r[:3] == b'ST\1' and struct.unpack('<I', r[3:7])[0] == st['load_id'])
 check('stays protected', talk(cmd(0x10, b'\0'), 1)[0] == b'\0')
 check('wrong size refused', talk(struct.pack('>I', 1000) + bytes(1000), 1)[0] == b'\0')
-check('unknown command refused', talk(cmd(0x11, b'\1'), 1)[0] == b'\0')
+if http('/status').get('df1', {}).get('on'):
+    a = http('/status')
+    check('choose DF1', talk(cmd(0x11, b'\1'), 1)[0] == b'\1' and talk(cmd(0x11, b'\2'), 1)[0] == b'\0')
+    talk(cmd(0x06, bytes([14]) + b'Fleet - Disk 2'), 1)
+    r, _ = talk(struct.pack('>I', len(adf)) + adf, 5); s = http('/status')
+    check('disk in DF1, DF0 untouched', r[:1] == b'\1' and struct.unpack('<I', r[1:])[0] == s['df1']['load_id'] and s['df1']['name'] == 'Fleet - Disk 2.adf' and s['load_id'] == a['load_id'] and s['name'] == a['name'])
+    time.sleep(3); udp.settimeout(.01)
+    try:
+        while udp.recvfrom(2000): pass                    # older ones
+    except socket.timeout: udp.settimeout(1)
+    b = hello(14); j = b[1]
+    check('its keys', j['df1'] == 1 and j['loaded1'] and j['disk1'] == s['df1']['name'] and j['load_id1'] == s['df1']['load_id'] and j['wp1'] and j['stored1'] and b[0] < 600, f'{b[0]} bytes')
+    r, _ = talk(cmd(0x12, b'\1'), 238); check('no saves of DF1', len(r) == 238 and struct.unpack('<I', r[4:8])[0] == s['df1']['load_id'])
+    check('eject DF1 only', talk(cmd(0x13, b'\1'), 1)[0] == b'\1' and not http('/status')['df1']['mounted'] and http('/status')['loaded'])
+    r, _ = talk(struct.pack('>I', len(adf)) + adf, 5); st = http('/status'); check('the choice was for one disk', r[:1] == b'\1' and not st['df1']['mounted'] and st['load_id'] != a['load_id'])
+else: check('no DF1', talk(cmd(0x11, b'\1'), 1)[0] == b'\0')
+check('unknown command refused', talk(cmd(0x77, b'\1'), 1)[0] == b'\0')
 with socket.create_connection((ip, 3333), 8) as s: s.sendall(struct.pack('>I', len(adf)) + adf[:200000])
-time.sleep(3); s2 = http('/status'); check('half a disk changes nothing', s2['load_id'] == st['load_id'] and s2['name'] == st['name'])
+time.sleep(3); s2 = http('/status'); half = not s2['loaded'] if s2.get('df1', {}).get('on') else s2['load_id'] == st['load_id'] and s2['name'] == st['name']
+check('half a disk: with two drives an empty drive, with one the old disk', half)
 r, _ = talk(struct.pack('>I', len(adf)) + adf, 5); check('and the next one comes in', r[:1] == b'\1')
 check('eject', talk(cmd(0x03), 1)[0] == b'\1' and not http('/status')['loaded'])
 if before: check('the disk of before is back', http('/api/dav/load', {'path': before})['loaded'], before.split('/')[-1])

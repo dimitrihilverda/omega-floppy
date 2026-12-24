@@ -940,17 +940,18 @@ static void mouseMoved(int dx, int dy, int wheel, uint8_t buttons) {
 // Its task asks, the net task does it: the disk has one owner.
 enum class Panel { NONE, STATE, RESERVE, INSERT, RELEASE, EJECT, PROTECT, WRITABLE };
 static volatile Panel panelAsks = Panel::NONE;
-static bool panelOk; static String panelName; static Fleet::State panelState;
+static bool panelOk; static int panelDrive; static String panelName; static Fleet::State panelState;
 static void panelWork() {
   const Panel p = panelAsks;
   if (p == Panel::NONE) return;
   panelOk = true;
+  const int d = panelDrive;
   switch (p) {
-    case Panel::STATE: panelState = {slot[0].loaded, tud_mounted(), slot[0].loaded && !writable(0), slot[0].loadId, slot[0].name}; break;
-    case Panel::RESERVE: panelOk = !loads && !panelHas && claim(0); if (panelOk) panelHas = triedLast[0] = true; break;
-    case Panel::INSERT: panelHas = false; insertDisk(0, panelName, ""); break;
+    case Panel::STATE: panelState = {!d || two, slot[d].loaded, tud_mounted(), slot[d].loaded && !writable(d), slot[d].loadId, slot[d].name}; break;
+    case Panel::RESERVE: panelOk = !loads && !panelHas && claim(d); if (panelOk) panelHas = triedLast[d] = true; break;
+    case Panel::INSERT: panelHas = false; insertDisk(d, panelName, ""); break;
     case Panel::RELEASE: panelHas = false; break;
-    case Panel::EJECT: triedLast[0] = true; ejectDisk(0); break;
+    case Panel::EJECT: triedLast[d] = true; ejectDisk(d); break;
     case Panel::PROTECT: case Panel::WRITABLE:
       panelOk = slot[0].loaded && (p == Panel::PROTECT || !cannotSave(0));
       if (panelOk) changeProtect(0, p == Panel::PROTECT);
@@ -959,14 +960,14 @@ static void panelWork() {
   }
   panelAsks = Panel::NONE;
 }
-static bool panelAsk(Panel p) { panelAsks = p; while (panelAsks != Panel::NONE) delay(2); return panelOk; }
+static bool panelAsk(Panel p, int d = 0) { panelDrive = d; panelAsks = p; while (panelAsks != Panel::NONE) delay(2); return panelOk; }
 static void startFleet() {
   Fleet::Drive d;
-  d.state = [] { panelAsk(Panel::STATE); return panelState; };
-  d.reserve = []() -> uint8_t * { return panelAsk(Panel::RESERVE) ? disk[spareFor(0)] : nullptr; };
-  d.insert = [](const String &name) { panelName = name; return panelAsk(Panel::INSERT); };
+  d.state = [](int n) { panelAsk(Panel::STATE, n); return panelState; };
+  d.reserve = [](int n) -> uint8_t * { return panelAsk(Panel::RESERVE, n) ? disk[spareFor(n)] : nullptr; };
+  d.insert = [](int n, const String &name) { panelName = name; return panelAsk(Panel::INSERT, n); };
   d.release = [] { panelAsk(Panel::RELEASE); };
-  d.eject = [] { panelAsk(Panel::EJECT); };
+  d.eject = [](int n) { panelAsk(Panel::EJECT, n); };
   d.protect = [](bool on) { return panelAsk(on ? Panel::PROTECT : Panel::WRITABLE); };
   Fleet::begin(NAME, FW_VERSION, d);
 }
