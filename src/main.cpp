@@ -31,7 +31,7 @@
 #include "test_disk.h"
 #include "ble_mouse.h"
 
-#define FW_VERSION "0.19-save4"
+#define FW_VERSION "0.19-save5"
 static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
 
 #define FILE_IN_FLASH(sym, id) \
@@ -903,5 +903,12 @@ void setup() {
   const esp_timer_create_args_t tick = {.callback = paceTick, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK, .name = "pace", .skip_unhandled_events = true};
   esp_timer_handle_t timer;
   esp_timer_create(&tick, &timer); esp_timer_start_periodic(timer, 1000);
+  // Coming later is not enough: a Linux that starts after us numbers what it finds in the order of the hub's sockets.
+  // So when it has seen us we leave the bus and come back. The modem does the same and is back after 4 s, before us.
+  while (!tud_mounted()) delay(5);
+  if (stopUsb) return;
+  tud_disconnect();
+  delay(7000);
+  if (!stopUsb) tud_connect();
 }
 void loop() { vTaskDelete(nullptr); }
