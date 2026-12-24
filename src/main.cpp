@@ -30,8 +30,9 @@
 #include "save_file.h"
 #include "test_disk.h"
 #include "ble_mouse.h"
+#include "fleet.h"
 
-#define FW_VERSION "0.19-save5"
+#define FW_VERSION "0.20-fleet1"
 static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
 
 #define FILE_IN_FLASH(sym, id) \
@@ -294,7 +295,7 @@ static String statusJson() {
     ",\"save\":{\"able\":" + yes(loaded && image[inDrive].path.length() && !image[inDrive].original) + ",\"used\":" + yes(loaded && image[inDrive].fromSave) + ",\"pending\":" + (image[0].pending() + image[1].pending()) +
     ",\"done\":" + saves + ",\"error\":" + quoted(saveError) + "},\"amiga\":" + yes(tud_mounted()) +
     ",\"mode\":\"wifi\",\"devname\":\"" + HOST + "\",\"ssid\":" + quoted(ssid) + ",\"ip\":\"" + address() +
-    "\",\"rssi\":" + (joined() ? WiFi.RSSI() : 0) + ",\"wifi_error\":\"" + (joined() || !wifiError ? "" : wifiError == 1 ? "password" : "not_found") + "\",\"mouse\":{\"state\":\"" + BleMouse::state() + "\",\"name\":" + quoted(BleMouse::name()) + ",\"moves\":" + BleMouse::reports + ",\"sent\":" + mouseSent + ",\"missed\":" + mouseMissed + ",\"error\":" + BleMouse::lastError + ",\"code\":" + BleMouse::lastCode + ",\"seen\":" + BleMouse::seen + ",\"tries\":" + BleMouse::tries + "},\"wifi\":" + wifiState() + ",\"heap\":" + ESP.getFreeHeap() + ",\"psram\":" + ESP.getFreePsram() +
+    "\",\"rssi\":" + (joined() ? WiFi.RSSI() : 0) + ",\"wifi_error\":\"" + (joined() || !wifiError ? "" : wifiError == 1 ? "password" : "not_found") + "\",\"mouse\":{\"state\":\"" + BleMouse::state() + "\",\"name\":" + quoted(BleMouse::name()) + ",\"moves\":" + BleMouse::reports + ",\"sent\":" + mouseSent + ",\"missed\":" + mouseMissed + ",\"error\":" + BleMouse::lastError + ",\"code\":" + BleMouse::lastCode + ",\"seen\":" + BleMouse::seen + ",\"tries\":" + BleMouse::tries + "},\"fleet\":{\"heard\":" + Fleet::heard + ",\"pushes\":" + Fleet::pushes + "},\"wifi\":" + wifiState() + ",\"heap\":" + ESP.getFreeHeap() + ",\"psram\":" + ESP.getFreePsram() +
     ",\"pace\":" + pace + ",\"txpower\":" + txPower + ",\"held\":[" + slowest[0] + "," + slowest[1] + "," + slowest[2] + "," + slowest[3] + "," + slowest[4] + "],\"uptime\":" + millis() / 1000 + ",\"loading\":" + loads + ",\"gw\":{\"cmds\":" + drive.stats.cmds + ",\"reads\":" + drive.stats.reads + ",\"bad\":" + drive.stats.badCmds +
     ",\"writes\":" + drive.stats.writes + ",\"sectors\":" + drive.stats.sectors + ",\"refused\":" + drive.stats.badSectors + ",\"odd\":" + drive.stats.odd + ",\"resyncs\":" + drive.stats.resyncs + ",\"last\":" + drive.lastCmd + "}}";
 }
@@ -310,10 +311,11 @@ static bool notSaved() {            // the memory for a next disk still holds ch
   refuse(409, "what the Amiga wrote to the disk before is not on the NAS yet, try again in a moment", "unsaved");
   return true;
 }
+static bool panelHas = false;       // the touchscreen is filling it (fleet.h)
 static size_t upLen; static bool upBad, upBusy; static String upName;
 static void uploadPart() {
   HTTPUpload &u = web.upload();
-  if (u.status == UPLOAD_FILE_START) { upLen = 0; upBusy = loads > 0 || freeInUse(); upBad = upBusy; upName = u.filename; }
+  if (u.status == UPLOAD_FILE_START) { upLen = 0; upBusy = loads > 0 || panelHas || freeInUse(); upBad = upBusy; upName = u.filename; }
   else if (u.status == UPLOAD_FILE_WRITE) {
     if (upLen + u.currentSize > GwDrive::ADF_SIZE) upBad = true;
     if (!upBad) { memcpy(freeDisk() + upLen, u.buf, u.currentSize); upLen += u.currentSize; }
@@ -323,7 +325,7 @@ static void uploadDone() {
   const bool ok = !upBad && upLen == GwDrive::ADF_SIZE;
   upLen = 0;
   if (notSaved()) return;
-  if (upBusy) return refuse(409, "a disk from the NAS is on its way", "busy");
+  if (upBusy) return refuse(409, "another disk is on its way", "busy");
   if (!ok) return refuse(400, "not an ADF of 880 KB", "not_adf");
   insertFree(upName, "");
   json(statusJson());
@@ -554,6 +556,7 @@ static void nasFile() {
 static void nasLoad() {
   String path;
   if (!nasReady() || !nasPathOk(path)) return;
+  if (panelHas) return refuse(409, "another disk is on its way", "busy");
   triedLast = true;
   ask(Job::LOAD, path, true, web.arg("original") == "1");
 }
@@ -656,12 +659,16 @@ static void otaPart() {
   else Update.abort();
 }
 static void restartSoon() { restartAt = millis() | 1; }     // netTask does it, after what is still to be saved
-static void setProtect() {
-  const bool on = web.arg("on") != "0";
-  if (!on && loaded && (!image[inDrive].path.length() || image[inDrive].original))
-    return refuse(409, image[inDrive].original ? "this is the original: load your own version to go on with it" : "only a disk from the NAS can be saved", "cannot_save");
+static bool cannotSave() { return loaded && (!image[inDrive].path.length() || image[inDrive].original); }
+static void changeProtect(bool on) {
   protect = on; prefs.putBool("wp", on);
   if (loaded) { Locked l; drive.insert(disk[inDrive], canWrite(inDrive), image[inDrive].map); }   // the Amiga looks at the tab when a disk goes in
+}
+static void setProtect() {
+  const bool on = web.arg("on") != "0";
+  if (!on && cannotSave())
+    return refuse(409, image[inDrive].original ? "this is the original: load your own version to go on with it" : "only a disk from the NAS can be saved", "cannot_save");
+  changeProtect(on);
   json(statusJson());
 }
 
@@ -685,7 +692,7 @@ static void routes() {
   web.on("/api/disk/wp", HTTP_POST, setProtect);
   web.on("/api/testdisk", HTTP_POST, [] {
     if (notSaved()) return;
-    if (loads) return refuse(409, "a disk from the NAS is on its way", "busy");
+    if (loads || panelHas) return refuse(409, "another disk is on its way", "busy");
     makeTestDisk(freeDisk(), bootBin, bootBinEnd - bootBin); insertFree("Test disk", ""); prefs.remove("last"); json(statusJson()); });
   web.on("/api/dav/status", HTTP_GET, nasSettings);
   web.on("/api/dav/config", HTTP_POST, nasConfig);
@@ -801,7 +808,7 @@ static void wifiLoop() {
 }
 // After a restart: the disk of last time, from the NAS.
 static void lastDisk() {
-  if (triedLast || loads || !joined() || (int32_t)(millis() - lastNext) < 0) return;
+  if (triedLast || loads || panelHas || !joined() || (int32_t)(millis() - lastNext) < 0) return;
   const String last = prefs.isKey("last") ? prefs.getString("last") : String();
   if (!last.length() || !nasOn) triedLast = true; else ask(Job::LOAD, last, false);
 }
@@ -841,6 +848,40 @@ static void mouseMoved(int dx, int dy, int wheel, uint8_t buttons) {
   portEXIT_CRITICAL(&mouseMux);
   if (tud_mounted()) usbd_defer_func([](void *) { mouseFlush(); }, nullptr, false);
 }
+// ---- the touchscreen (fleet.h) ---------------------------------------------------------
+// Its task asks, the net task does it: the disk has one owner.
+enum class Panel { NONE, STATE, RESERVE, INSERT, RELEASE, EJECT, PROTECT, WRITABLE };
+static volatile Panel panelAsks = Panel::NONE;
+static bool panelOk; static String panelName; static Fleet::State panelState;
+static void panelWork() {
+  const Panel p = panelAsks;
+  if (p == Panel::NONE) return;
+  panelOk = true;
+  switch (p) {
+    case Panel::STATE: panelState = {loaded, tud_mounted(), loaded && !canWrite(inDrive), loadId, diskName}; break;
+    case Panel::RESERVE: panelOk = !loads && !panelHas && !freeInUse(); if (panelOk) panelHas = triedLast = true; break;
+    case Panel::INSERT: panelHas = false; insertFree(panelName, ""); break;
+    case Panel::RELEASE: panelHas = false; break;
+    case Panel::EJECT: triedLast = true; ejectDisk(); break;
+    case Panel::PROTECT: case Panel::WRITABLE:
+      panelOk = loaded && (p == Panel::PROTECT || !cannotSave());
+      if (panelOk) changeProtect(p == Panel::PROTECT);
+      break;
+    default: break;
+  }
+  panelAsks = Panel::NONE;
+}
+static bool panelAsk(Panel p) { panelAsks = p; while (panelAsks != Panel::NONE) delay(2); return panelOk; }
+static void startFleet() {
+  Fleet::Drive d;
+  d.state = [] { panelAsk(Panel::STATE); return panelState; };
+  d.reserve = []() -> uint8_t * { return panelAsk(Panel::RESERVE) ? freeDisk() : nullptr; };
+  d.insert = [](const String &name) { panelName = name; return panelAsk(Panel::INSERT); };
+  d.release = [] { panelAsk(Panel::RELEASE); };
+  d.eject = [] { panelAsk(Panel::EJECT); };
+  d.protect = [](bool on) { return panelAsk(on ? Panel::PROTECT : Panel::WRITABLE); };
+  Fleet::begin(NAME, FW_VERSION, d);
+}
 static void netTask(void *) {
   for (;;) {
     if (wantFlash) toBootloader();
@@ -850,7 +891,7 @@ static void netTask(void *) {
     wifiLoop(); timed(0);
     web.serve(); timed(1);
     scanDone(); timed(2);
-    loadsDone(); lastDisk(); timed(3);
+    loadsDone(); lastDisk(); panelWork(); timed(3);
     if (restartAt && millis() - restartAt > 500 && (!pending() || millis() - restartAt > 45000)) ESP.restart();
     delay(2); timed(4);
   }
@@ -861,6 +902,7 @@ void setup() {
   driveLock = xSemaphoreCreateMutex();
   { Preferences m; m.begin("mouse", true); mouseIn = m.getBool("on", false); }
   readSettings();
+  loadId = esp_random() >> 1;        // the touchscreen knows a disk by it, also after a restart of ours
   kept.begin();
   for (auto &d : disk) d = (uint8_t *)ps_malloc(GwDrive::ADF_SIZE);
   arena = (uint8_t *)ps_malloc(ARENA);
@@ -892,6 +934,7 @@ void setup() {
   xTaskCreatePinnedToCore(nasTask, "nas", 12288, nullptr, 1, nullptr, 0);
   if (mouseIn) BleMouse::begin(NAME, mouseMoved);
   xTaskCreatePinnedToCore(netTask, "net", 10240, nullptr, 2, nullptr, 0);
+  if (memory) startFleet();
   // Linux numbers serial ports in the order they come, and an OMEGA Modem on the same TheA1200 needs the first number.
   // It comes at 1.5 s, so we come later.
   while (millis() < 4000) delay(10);
