@@ -1085,7 +1085,7 @@ var UI = (function () {
       view.appendChild(actRow(ui.t('upload') + ' → ' + c.label, any ? ui.t('up_any', Math.round(((ui.status || {}).max || 0) / 1024)) : 'ADF, 880 KB',
         function () { pick.click(); }));
       if (ui.features.indexOf('testdisk') >= 0) view.appendChild(actRow(ui.t('testdisk'), ui.t('testdisk_s'), function () {
-        ui.beforeLoad(d, function () { ui.post('/api/testdisk').then(function () { ui.toast(ui.t('loaded', c.label)); ui.refresh(); }).catch(ui.fail); });
+        ui.beforeLoad(d, function () { ui.post('/api/testdisk?drive=' + d).then(function () { ui.toast(ui.t('loaded', c.label)); ui.refresh(); }).catch(ui.fail); });
       }));
       view.appendChild(ui.h('<div class="lbl"></div>'));
     });

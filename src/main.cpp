@@ -1,5 +1,5 @@
 // OMEGA-Floppy: an ESP32-S3 SuperMini as a Greaseweazle V4.1 with one Amiga
-// drive. TheA1200 (amiberry) sees it as DF0. Its disk comes from a WebDAV
+// drive, or two (/api/df1). TheA1200 (amiberry) sees them as DF0 and DF1. A disk comes from a WebDAV
 // server or an upload, picked in the web app (web/app.html), the one all OMEGA drives share.
 //   USB stack's task  the Amiga's commands and the flux, in TinyUSB's callbacks:
 //                     TinyUSB's endpoints are not safe to use from another task
@@ -27,12 +27,13 @@
 #include "list_cache.h"
 #include <soc/usb_serial_jtag_reg.h>
 #include "gw_drive.h"
+#include "second_port.h"
 #include "save_file.h"
 #include "test_disk.h"
 #include "ble_mouse.h"
 #include "fleet.h"
 
-#define FW_VERSION "0.20-fleet3"
+#define FW_VERSION "0.21-two1"
 static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
 
 #define FILE_IN_FLASH(sym, id) \
@@ -72,18 +73,23 @@ public:
 static PageServer web;
 static DNSServer dns;
 static Preferences prefs;
-static GwDrive drive;
+static GwDrive drive, *drives[2] = {&drive, nullptr};
+static bool two = false;            // DF1 is on (set at the start): a second Greaseweazle on the same plug
 static SemaphoreHandle_t driveLock;
 
 // ---- the disk ---------------------------------------------------------------------
-static uint8_t *disk[2];            // PSRAM: one in the drive, one being filled
-static int inDrive = 0;             // disk[1 - inDrive] is free to write
+// With one drive the memory for the other disk is there to fill while the Amiga goes on with this one. With two each
+// drive has its own, and the old disk goes out when the new one starts to come in.
+static uint8_t *disk[2];            // PSRAM
+static int inDrive = 0;             // the one DF0 has, when it is the only drive
+static int bufferOf(int d) { return two ? d : inDrive; }
+static int spareFor(int d) { return two ? d : 1 - inDrive; }
 static uint8_t *arena;              // PSRAM: a NAS folder's list, or a picture on its way
 static const size_t ARENA = 160 * 1024;
 static volatile bool stopUsb = false, wantFlash = false;
-static bool loaded = false;
-static uint32_t loadId = 0;
-static String diskName, nasPath;
+struct Slot { bool loaded = false; uint32_t loadId = 0; String name, nas; };
+static Slot slot[2];                // what is in DF0 and DF1
+static uint32_t lastId = 0;
 // What the Amiga writes goes to the NAS as a file of its own, <disk>.adf.save, next to the disk it came from
 // (save_file.h); from then on that is laid over the original when it is loaded. The original is never written. Until
 // that file is there, the memory of the disk is not used for another one.
@@ -96,11 +102,12 @@ struct Image {
   bool pending() const { return writes != saved; }
 };
 static Image image[2];              // of disk[0] and disk[1]
-static bool protect = true;         // /api/disk/wp
+static bool protect[2] = {true, true};   // /api/disk/wp
+static const char *const LAST[2] = {"last", "last1"}, *const WP[2] = {"wp", "wp1"};   // names of the settings
 static volatile uint32_t saves = 0, saveRetry = 0, restartAt = 0;
 static char saveError[96] = "";     // written by nasTask
 static bool pending() { return image[0].pending() || image[1].pending(); }
-static bool canWrite(int k) { return !protect && image[k].path.length() && !image[k].original; }
+static bool canWrite(int k) { return !protect[two ? k : 0] && image[k].path.length() && !image[k].original; }
 
 struct Locked { Locked() { xSemaphoreTake(driveLock, portMAX_DELAY); } ~Locked() { xSemaphoreGive(driveLock); } };
 
@@ -117,14 +124,17 @@ static uint16_t cdcDescriptor(uint8_t *dst, uint8_t *itf) {
 // the whole memory, on top of all the others. So the parts are laid out here, after the ones of endpoint 0.
 extern "C" bool __real_dcd_edpt_open(uint8_t, tusb_desc_endpoint_t const *);
 extern "C" bool __wrap_dcd_edpt_open(uint8_t port, tusb_desc_endpoint_t const *d) {
-  if (!__real_dcd_edpt_open(port, d)) return false;
+  uint32_t parts[4]; for (int i = 0; i < 4; i++) parts[i] = USB0.dieptxf[i];
+  const bool ok = __real_dcd_edpt_open(port, d);
+  for (int i = 0; i < 4; i++) USB0.dieptxf[i] = parts[i];      // it may have hit the part of another endpoint
+  if (!ok) return false;
   const uint8_t ep = d->bEndpointAddress & 15;
   if (!(d->bEndpointAddress & 0x80) || !ep) return true;
   const uint32_t part = USB0.in_ep_reg[ep].diepctl >> 22 & 15;
   if (!part || part > 4) return true;
   static uint32_t next = 0;
   if (part == 1) next = (USB0.gnptxfsiz & 0xffff) + (USB0.gnptxfsiz >> 16);
-  const uint32_t want = d->bmAttributes.xfer == TUSB_XFER_BULK ? 128 : 16, size = next + want <= 240 ? want : 16;
+  const uint32_t want = d->bmAttributes.xfer != TUSB_XFER_BULK ? 16 : two ? 64 : 128, size = next + want <= 240 ? want : 16;
   USB0.dieptxf[part - 1] = size << 16 | next;
   next += size;
   return true;
@@ -142,51 +152,67 @@ extern "C" BaseType_t __wrap_xTaskCreatePinnedToCore(TaskFunction_t f, const cha
 // A real drive gives 207 KB/s of flux. Much more only makes TheA1200 decode more at
 // once (the sound stutters), so the stream is paced; 0 = as fast as USB goes.
 static volatile uint32_t pace = 260;                    // KB/s, /api/pace
-static uint32_t paceFrom, paceSent;
-static volatile bool paused = false;
-static void pump() {                // fill the USB buffer; a sent packet or paceTimer calls again
+struct Port { const uint8_t n; explicit Port(uint8_t i) : n(i) {} uint32_t from = 0, sent = 0, changes = 0; volatile bool paused = false; bool dtr = false; };
+static Port port[2] = {Port(0), Port(1)};
+static uint32_t portRoom(const Port &p) { return p.n ? SecondPort::room() : tud_cdc_n_write_available(0); }
+static void portWrite(const Port &p, const uint8_t *b, uint32_t n) { if (p.n) SecondPort::write(b, n); else tud_cdc_n_write(0, b, n); }
+static void portFlush(const Port &p) { if (p.n) SecondPort::flush(); else tud_cdc_n_write_flush(0); }
+static void pump(Port &p) {         // fill the USB buffer; a sent packet or paceTimer calls again
   uint8_t b[64];
   if (stopUsb) return;
+  GwDrive &g = *drives[p.n];
   for (;;) {
-    const uint32_t room = tud_cdc_n_write_available(0);
+    const uint32_t room = portRoom(p);
     if (!room) break;
     const uint32_t kb = pace;
-    const bool limited = kb && drive.reading();
-    if (!limited) { paceFrom = micros(); paceSent = 0; }
-    else if (paceSent > 2048 + (uint64_t)(micros() - paceFrom) * kb * 1024 / 1000000) { paused = true; break; }
-    const size_t n = drive.transmit(b, room < sizeof b ? room : sizeof b);
+    const bool limited = kb && g.reading();
+    if (!limited) { p.from = micros(); p.sent = 0; }
+    else if (p.sent > 2048 + (uint64_t)(micros() - p.from) * kb * 1024 / 1000000) { p.paused = true; break; }
+    const size_t n = g.transmit(b, room < sizeof b ? room : sizeof b);
     if (!n) break;
-    paceSent += n;
-    tud_cdc_n_write(0, b, n);
+    p.sent += n;
+    portWrite(p, b, n);
   }
-  tud_cdc_n_write_flush(0);
+  portFlush(p);
 }
 extern "C" void usbd_defer_func(void (*func)(void *), void *param, bool in_isr);    // runs it in TinyUSB's task
-static void paceTick(void *) { if (paused) usbd_defer_func([](void *) { Locked l; paused = false; pump(); }, nullptr, false); }
+static void paceTick(void *) {
+  if (port[0].paused || port[1].paused)
+    usbd_defer_func([](void *) { Locked l; for (Port &p : port) if (p.paused) { p.paused = false; pump(p); } }, nullptr, false);
+}
+static void received(Port &p, const uint8_t *b, uint32_t n) {       // the lock is ours
+  GwDrive &g = *drives[p.n];
+  for (uint32_t i = 0; i < n; i++) g.receive(b[i], millis());
+  if (g.changes != p.changes) { p.changes = g.changes; Image &m = image[bufferOf(p.n)]; m.at = millis(); m.writes = m.writes + 1; }
+}
 void tud_cdc_rx_cb(uint8_t) {
   uint8_t b[64];
   Locked l;
-  while (const uint32_t n = tud_cdc_n_read(0, b, sizeof b)) for (uint32_t i = 0; i < n; i++) drive.receive(b[i], millis());
-  static uint32_t changes = 0;
-  if (drive.changes != changes) { changes = drive.changes; Image &m = image[inDrive]; m.at = millis(); m.writes = m.writes + 1; }
-  pump();
+  while (const uint32_t n = tud_cdc_n_read(0, b, sizeof b)) received(port[0], b, n);
+  pump(port[0]);
 }
-void tud_cdc_tx_complete_cb(uint8_t) { Locked l; pump(); }
-static void freshStart() { Locked l; drive.resetComms(); tud_cdc_n_write_clear(0); }
+void tud_cdc_tx_complete_cb(uint8_t) { Locked l; pump(port[0]); }
+static void freshStart(Port &p) { Locked l; drives[p.n]->resetComms(); if (p.n) SecondPort::clear(); else tud_cdc_n_write_clear(0); }
 static bool mouseIn = false;         // the Bluetooth mouse is on (set at the start)
-static volatile bool wantReport = false;
+static volatile int8_t wantReport = -1;  // on this port
 static volatile uint32_t mouseSent = 0, mouseMissed = 0;
-void tud_cdc_line_state_cb(uint8_t, bool dtr, bool) {
-  static bool was = false;
-  if (dtr && !was) freshStart();    // the port was opened
-  was = dtr;
+static void lineState(Port &p, bool dtr) {
+  if (dtr && !p.dtr) freshStart(p);  // the port was opened
+  p.dtr = dtr;
 }
-void tud_cdc_line_coding_cb(uint8_t, cdc_line_coding_t const *c) {
-  if (c->bit_rate == 1200) wantFlash = true;   // a PC can flash without the BOOT button
-  if (c->bit_rate == 4800) wantReport = true;  // the state as JSON, for when the Wi-Fi is the problem
-  if (c->bit_rate == 10000) freshStart();      // how Greaseweazle host tools ask for a clean start
+static void lineSpeed(Port &p, uint32_t bits) {
+  if (bits == 1200) wantFlash = true;    // a PC can flash without the BOOT button
+  if (bits == 4800) wantReport = p.n;    // the state as JSON, for when the Wi-Fi is the problem
+  if (bits == 10000) freshStart(p);      // how Greaseweazle host tools ask for a clean start
 }
-
+void tud_cdc_line_state_cb(uint8_t, bool dtr, bool) { lineState(port[0], dtr); }
+void tud_cdc_line_coding_cb(uint8_t, cdc_line_coding_t const *c) { lineSpeed(port[0], c->bit_rate); }
+static void startSecondPort() {
+  SecondPort::begin({[](const uint8_t *b, uint32_t n) { Locked l; received(port[1], b, n); pump(port[1]); },
+                     [] { Locked l; pump(port[1]); },
+                     [](bool dtr) { lineState(port[1], dtr); },
+                     [](uint32_t bits) { lineSpeed(port[1], bits); }});
+}
 // Into the ROM's bootloader: leave the bus, hand the USB pins back, reset.
 static void toBootloader() {
   stopUsb = true;
@@ -200,21 +226,29 @@ static void toBootloader() {
   for (;;) {}
 }
 
-static uint8_t *freeDisk() { return disk[1 - inDrive]; }
-// The free buffer holds a whole disk: into the drive with it.
-static bool freeInUse() { return image[1 - inDrive].pending(); }
-static void insertFree(const String &name, const String &nas, const NasServer *server = nullptr, bool original = false, bool fromSave = false) {
-  Image &m = image[1 - inDrive];    // of a NAS disk doLoad filled in crc and map
+// The memory for the next disk in this drive. False: it still holds changes that are not on the NAS.
+static bool unsaved(int d) { return image[spareFor(d)].pending(); }
+static void putAway(int d) { Slot &s = slot[d]; s.loaded = false; s.loadId = ++lastId; s.name = s.nas = ""; }
+static bool claim(int d) {
+  if (!two) return !unsaved(d);
+  { Locked l; if (unsaved(d)) return false; drives[d]->eject(); image[d].path = ""; }
+  if (slot[d].loaded) putAway(d);
+  return true;
+}
+// That memory holds a whole disk: into the drive with it.
+static void insertDisk(int d, const String &name, const String &nas, const NasServer *server = nullptr, bool original = false, bool fromSave = false) {
+  const int k = spareFor(d);
+  Image &m = image[k];              // of a NAS disk doLoad filled in crc and map
   m.path = server ? nas : String(); if (server) m.server = *server;
   m.original = original; m.fromSave = fromSave; m.writes = m.saved = 0;
-  { Locked l; drive.insert(freeDisk(), canWrite(1 - inDrive), m.map); inDrive = 1 - inDrive; }   // from here the old one is free, once it is saved
-  loaded = true; loadId++; diskName = name; nasPath = nas;
-  prefs.putString("last", nas);
+  { Locked l; drives[d]->insert(disk[k], canWrite(k), m.map); if (!two) inDrive = k; }   // from here the old one is free, once it is saved
+  Slot &s = slot[d]; s.loaded = true; s.loadId = ++lastId; s.name = name; s.nas = nas;
+  prefs.putString(LAST[d], nas);
 }
-static void ejectDisk() {
-  { Locked l; drive.eject(); }
-  loaded = false; loadId++; diskName = nasPath = "";
-  prefs.putString("last", "");
+static void ejectDisk(int d) {
+  { Locked l; drives[d]->eject(); }
+  putAway(d);
+  prefs.putString(LAST[d], "");
 }
 
 // ---- settings ---------------------------------------------------------------------
@@ -229,7 +263,9 @@ static void readSettings() {
   nasHost = s("dhost"); nasUser = s("duser"); nasPass = s("dpass"); nasDir = s("dpath", "/");
   nasOn = prefs.getBool("don", false); nasHttps = prefs.getBool("dhttps", false); nasPort = prefs.getUShort("dport", 80);
   pace = prefs.getUShort("pace", 260); txPower = prefs.getChar("txp", 78);
-  dutch = prefs.getBool("nl", false); protect = prefs.getBool("wp", true); skin = s("skin"); favs = s("favs");
+  for (int d : {0, 1}) protect[d] = prefs.getBool(WP[d], true);
+  two = prefs.getBool("df1", false);
+  dutch = prefs.getBool("nl", false); skin = s("skin"); favs = s("favs");
 }
 
 // ---- replies ------------------------------------------------------------------------
@@ -289,45 +325,69 @@ static String wifiState() {
   return String("{\"state\":") + WiFi.status() + ",\"ap\":\"" + b + "\",\"channel\":" + (on ? a.primary : 0) + ",\"signal\":" + (on ? a.rssi : 0) +
     ",\"reason\":" + lastReason + ",\"drops\":" + drops + ",\"setup\":" + yes(apOn) + "}";
 }
+static bool writable(int d) { return slot[d].loaded && canWrite(bufferOf(d)); }
+static bool locked(int d) { return slot[d].loaded ? !writable(d) : protect[d]; }
+static String storedJson(int d) {   // only of a disk the Amiga has written to
+  const Image &m = image[bufferOf(d)];
+  return slot[d].loaded && m.writes ? String(",\"stored\":") + yes(!m.pending()) : String();
+}
+static String driveJson(const GwDrive &g) {
+  return String("{\"cmds\":") + g.stats.cmds + ",\"reads\":" + g.stats.reads + ",\"bad\":" + g.stats.badCmds + ",\"writes\":" + g.stats.writes +
+    ",\"sectors\":" + g.stats.sectors + ",\"refused\":" + g.stats.badSectors + ",\"odd\":" + g.stats.odd + ",\"resyncs\":" + g.stats.resyncs + ",\"last\":" + g.lastCmd + "}";
+}
 static String statusJson() {
-  return String("{\"fw\":\"" FW_VERSION "\",\"loaded\":") + yes(loaded) + ",\"name\":" + quoted(diskName) +
-    ",\"size\":901120,\"max\":901120,\"load_id\":" + loadId + ",\"wp\":" + yes(!loaded ? protect : !canWrite(inDrive)) + (loaded && image[inDrive].writes ? String(",\"stored\":") + yes(!image[inDrive].pending()) : String()) +
-    ",\"save\":{\"able\":" + yes(loaded && image[inDrive].path.length() && !image[inDrive].original) + ",\"used\":" + yes(loaded && image[inDrive].fromSave) + ",\"pending\":" + (image[0].pending() + image[1].pending()) +
-    ",\"done\":" + saves + ",\"error\":" + quoted(saveError) + "},\"amiga\":" + yes(tud_mounted()) +
+  const Slot &a = slot[0], &b = slot[1];
+  const Image &m = image[bufferOf(0)];
+  return String("{\"fw\":\"" FW_VERSION "\",\"loaded\":") + yes(a.loaded) + ",\"name\":" + quoted(a.name) +
+    ",\"size\":901120,\"max\":901120,\"load_id\":" + a.loadId + ",\"wp\":" + yes(locked(0)) + storedJson(0) +
+    ",\"save\":{\"able\":" + yes(a.loaded && m.path.length() && !m.original) + ",\"used\":" + yes(a.loaded && m.fromSave) + ",\"pending\":" + (image[0].pending() + (!two && image[1].pending())) +
+    ",\"done\":" + saves + ",\"error\":" + quoted(saveError) + "},\"df1\":{\"on\":" + yes(two) +
+    (two ? String(",\"mounted\":") + yes(b.loaded) + ",\"name\":" + quoted(b.name) + ",\"load_id\":" + b.loadId + ",\"wp\":" + yes(locked(1)) + storedJson(1) +
+      ",\"pending\":" + yes(image[1].pending()) + ",\"gw\":" + driveJson(*drives[1]) : String()) + "},\"amiga\":" + yes(tud_mounted()) +
     ",\"mode\":\"wifi\",\"devname\":\"" + HOST + "\",\"ssid\":" + quoted(ssid) + ",\"ip\":\"" + address() +
-    "\",\"rssi\":" + (joined() ? WiFi.RSSI() : 0) + ",\"wifi_error\":\"" + (joined() || !wifiError ? "" : wifiError == 1 ? "password" : "not_found") + "\",\"mouse\":{\"state\":\"" + BleMouse::state() + "\",\"name\":" + quoted(BleMouse::name()) + ",\"moves\":" + BleMouse::reports + ",\"sent\":" + mouseSent + ",\"missed\":" + mouseMissed + ",\"error\":" + BleMouse::lastError + ",\"code\":" + BleMouse::lastCode + ",\"seen\":" + BleMouse::seen + ",\"tries\":" + BleMouse::tries + "},\"fleet\":{\"heard\":" + Fleet::heard + ",\"pushes\":" + Fleet::pushes + "},\"wifi\":" + wifiState() + ",\"heap\":" + ESP.getFreeHeap() + ",\"psram\":" + ESP.getFreePsram() +
-    ",\"pace\":" + pace + ",\"txpower\":" + txPower + ",\"held\":[" + slowest[0] + "," + slowest[1] + "," + slowest[2] + "," + slowest[3] + "," + slowest[4] + "],\"uptime\":" + millis() / 1000 + ",\"loading\":" + loads + ",\"gw\":{\"cmds\":" + drive.stats.cmds + ",\"reads\":" + drive.stats.reads + ",\"bad\":" + drive.stats.badCmds +
-    ",\"writes\":" + drive.stats.writes + ",\"sectors\":" + drive.stats.sectors + ",\"refused\":" + drive.stats.badSectors + ",\"odd\":" + drive.stats.odd + ",\"resyncs\":" + drive.stats.resyncs + ",\"last\":" + drive.lastCmd + "}}";
+    "\",\"rssi\":" + (joined() ? WiFi.RSSI() : 0) + ",\"wifi_error\":\"" + (joined() || !wifiError ? "" : wifiError == 1 ? "password" : "not_found") + "\",\"mouse\":{\"state\":\"" + BleMouse::state() + "\",\"name\":" + quoted(BleMouse::name()) + ",\"moves\":" + BleMouse::reports + ",\"sent\":" + mouseSent + ",\"missed\":" + mouseMissed + ",\"error\":" + BleMouse::lastError + ",\"code\":" + BleMouse::lastCode + ",\"seen\":" + BleMouse::seen + ",\"tries\":" + BleMouse::tries + "},\"fleet\":{\"heard\":" + Fleet::heard + ",\"pushes\":" + Fleet::pushes + "},\"wifi\":" + wifiState() + ",\"heap\":" + ESP.getFreeHeap() + ",\"heap_low\":" + ESP.getMinFreeHeap() + ",\"psram\":" + ESP.getFreePsram() +
+    ",\"pace\":" + pace + ",\"txpower\":" + txPower + ",\"held\":[" + slowest[0] + "," + slowest[1] + "," + slowest[2] + "," + slowest[3] + "," + slowest[4] + "],\"uptime\":" + millis() / 1000 + ",\"loading\":" + loads +
+    ",\"gw\":" + driveJson(drive) + "}";
 }
 static void infoJson() {
   json(String("{\"device\":\"") + NAME + "\",\"firmware\":\"" FW_VERSION "\",\"lang\":\"" + (dutch ? "nl" : "en") +
-    "\",\"drive_names\":[\"DF0\"],\"heap_free\":" + ESP.getFreeHeap() + ",\"psram_free\":" + ESP.getFreePsram() +
-    ",\"features\":[\"drives\",\"webdav\",\"skins\",\"testdisk\",\"ota\",\"wifi\",\"lang\",\"mouse\",\"wp\",\"save\"]}");
+    "\",\"drive_names\":[\"DF0\"" + (two ? ",\"DF1\"" : "") + "],\"heap_free\":" + ESP.getFreeHeap() + ",\"psram_free\":" + ESP.getFreePsram() +
+    ",\"features\":[\"drives\",\"webdav\",\"skins\",\"testdisk\",\"ota\",\"wifi\",\"lang\",\"mouse\",\"wp\",\"save\"" + (two ? ",\"df1\"" : "") + "]}");
 }
 
 // ---- a disk from the browser ----------------------------------------------------------
-static bool notSaved() {            // the memory for a next disk still holds changes that are not on the NAS
-  if (!freeInUse()) return false;
+static bool refuseUnsaved() {        // the memory for a next disk still holds changes that are not on the NAS
   refuse(409, "what the Amiga wrote to the disk before is not on the NAS yet, try again in a moment", "unsaved");
   return true;
 }
+static bool whichDrive(int &d) {    // drive=1: DF1
+  d = web.arg("drive") == "1";
+  if (!d || two) return true;
+  refuse(409, "DF1 is off", "df1_off");
+  return false;
+}
 static bool panelHas = false;       // the touchscreen is filling it (fleet.h)
-static size_t upLen; static bool upBad, upBusy; static String upName;
+static size_t upLen; static int upDrive; static String upName;
+enum class Up { NOT_ADF, GOOD, BUSY, UNSAVED }; static Up up = Up::NOT_ADF;
 static void uploadPart() {
   HTTPUpload &u = web.upload();
-  if (u.status == UPLOAD_FILE_START) { upLen = 0; upBusy = loads > 0 || panelHas || freeInUse(); upBad = upBusy; upName = u.filename; }
-  else if (u.status == UPLOAD_FILE_WRITE) {
-    if (upLen + u.currentSize > GwDrive::ADF_SIZE) upBad = true;
-    if (!upBad) { memcpy(freeDisk() + upLen, u.buf, u.currentSize); upLen += u.currentSize; }
-  } else if (u.status == UPLOAD_FILE_ABORTED) upBad = true;
+  if (u.status == UPLOAD_FILE_START) {
+    const int size = web.clientContentLength();     // of the whole form, a little more than the disk
+    upLen = 0; upName = u.filename; upDrive = two && web.arg("drive") == "1";
+    up = size < (int)GwDrive::ADF_SIZE || size > (int)GwDrive::ADF_SIZE + 4096 ? Up::NOT_ADF : loads || panelHas ? Up::BUSY : claim(upDrive) ? Up::GOOD : Up::UNSAVED;
+  } else if (u.status == UPLOAD_FILE_WRITE && up == Up::GOOD) {
+    if (upLen + u.currentSize > GwDrive::ADF_SIZE) up = Up::NOT_ADF;
+    else { memcpy(disk[spareFor(upDrive)] + upLen, u.buf, u.currentSize); upLen += u.currentSize; }
+  } else if (u.status == UPLOAD_FILE_ABORTED) up = Up::NOT_ADF;
 }
 static void uploadDone() {
-  const bool ok = !upBad && upLen == GwDrive::ADF_SIZE;
-  upLen = 0;
-  if (notSaved()) return;
-  if (upBusy) return refuse(409, "another disk is on its way", "busy");
-  if (!ok) return refuse(400, "not an ADF of 880 KB", "not_adf");
-  insertFree(upName, "");
+  const Up was = up; up = Up::NOT_ADF;
+  int d;
+  if (!whichDrive(d)) return;
+  if (was == Up::UNSAVED) { refuseUnsaved(); return; }
+  if (was == Up::BUSY) return refuse(409, "another disk is on its way", "busy");
+  if (was != Up::GOOD || upLen != GwDrive::ADF_SIZE) return refuse(400, "not an ADF of 880 KB", "not_adf");
+  insertDisk(d, upName, "");
   json(statusJson());
 }
 
@@ -338,7 +398,7 @@ struct Job {
   uint16_t port; bool https;
   bool browser;                     // false: the last disk, after a restart
   WiFiClient client;                // waits for the answer
-  bool ok = false, original = false, fromSave = false; String err;
+  bool ok = false, original = false, fromSave = false; int drive = 0; String err;
   Job(Kind k, const String &p, bool b) : kind(k), path(p), host(nasHost), user(nasUser), pass(nasPass), dir(nasDir),
                                          port(nasPort), https(nasHttps), browser(b) { if (b) client = web.client(); }
   NasServer server() const { return {host, user, pass, dir, port, https}; }
@@ -346,9 +406,9 @@ struct Job {
 static QueueHandle_t jobs;
 static Nas nas;                     // for nasTask only
 static Job *volatile fetched;       // a LOAD that is done, for the net task
-static bool ask(Job::Kind kind, const String &path, bool browser = true, bool original = false) {
+static bool ask(Job::Kind kind, const String &path, bool browser = true, bool original = false, int d = 0) {
   Job *j = new Job(kind, path, browser);
-  j->original = original;
+  j->original = original; j->drive = d;
   if (kind == Job::LOAD) loads++;
   // a disk goes before the lists and pictures
   if (kind == Job::LOAD ? xQueueSendToFront(jobs, &j, 0) : uxQueueSpacesAvailable(jobs) > 4 && xQueueSend(jobs, &j, 0)) return true;
@@ -475,29 +535,41 @@ static bool doSave(int k) {
 static void saveDue() {
   if (saveRetry && (int32_t)(millis() - saveRetry) < 0) return;
   saveRetry = 0;
-  for (int k : {1 - inDrive, (int)inDrive})
-    if (image[k].pending() && (k != inDrive || restartAt || millis() - image[k].at > 3000)) { doSave(k); return; }
+  for (int k : {1 - inDrive, (int)inDrive})     // first the one that has left the drive
+    if (image[k].pending() && ((two ? !slot[k].loaded : k != inDrive) || restartAt || millis() - image[k].at > 3000)) { doSave(k); return; }
 }
+static volatile int claimAsked = -1; static volatile bool claimed;
+static bool claimFromNas(int d) { claimAsked = d; while (claimAsked >= 0) delay(1); return claimed; }     // the net task owns the drives
 static void doLoad(Job &j) {
-  if (freeInUse() && !doSave(1 - inDrive)) { j.err = String("the changes to the disk before are not on the NAS yet: ") + saveError; return; }
+  const int k = spareFor(j.drive);
+  Image &m = image[k];
+  if (m.pending() && !doSave(k)) {
+    j.err = m.path.length() && saveError[0] ? String("the changes to the disk before are not on the NAS yet: ") + saveError : String("the Amiga is still writing to the disk before, try again in a moment");
+    return;
+  }
   size_t len = 0;
-  Image &m = image[1 - inDrive];
-  m.crc = 0; memset(m.map, 0, sizeof m.map);
+  bool mine = false, late = false;   // the old disk stays in its drive until the first bytes of the new one are here
   j.ok = nas.get(j.server(), j.path, GwDrive::ADF_SIZE, [&](const uint8_t *d, size_t n) {
+    if (!mine) {
+      if (!claimFromNas(j.drive)) { late = true; return false; }
+      mine = true; m.crc = 0; memset(m.map, 0, sizeof m.map);
+    }
     if (len + n > GwDrive::ADF_SIZE) return false;
-    memcpy(freeDisk() + len, d, n); len += n;
+    memcpy(disk[k] + len, d, n); len += n;
     m.crc = esp_rom_crc32_le(m.crc, d, n);
     return true; }) && len == GwDrive::ADF_SIZE;
+  if (late) { j.err = "the Amiga is still writing to the disk before, try again in a moment"; return; }
+  j.err = nas.error.length() ? nas.error : String("the transfer broke off");
   if (j.ok && !j.original) {
-    SaveFile::Reader file(freeDisk());
+    SaveFile::Reader file(disk[k]);
     const bool there = nas.get(j.server(), j.path + ".save", 0, [&](const uint8_t *d, size_t n) { return file.feed(d, n); });
     if (there || !nas.missing()) {  // never on without it: the game would start afresh, and save over it
       j.ok = j.fromSave = there && file.complete() && file.original() == m.crc;
-      if (!j.ok) { j.err = !there && nas.error != "wrong size" ? "your saved version: " + nas.error : file.complete() ? String("your saved version belongs to another disk than the one on the NAS now") : String("your saved version is damaged"); return; }
-      memcpy(m.map, file.map(), sizeof m.map);
+      if (j.ok) memcpy(m.map, file.map(), sizeof m.map);
+      else j.err = !there && nas.error != "wrong size" ? "your saved version: " + nas.error : file.complete() ? String("your saved version belongs to another disk than the one on the NAS now") : String("your saved version is damaged");
     }
   }
-  j.err = nas.error.length() ? nas.error : String("the transfer broke off");
+  if (!j.ok && mine && two) { if (j.err == "wrong size") j.err = "not an ADF of 880 KB"; j.err += String(j.drive ? "; DF1" : "; DF0") + " is empty now"; }
 }
 static void doProbe(Job &j) {
   const bool there = nas.list(j.server(), "/", [](const Propfind::Item &) {});
@@ -522,18 +594,19 @@ static void nasTask(void *) {
     delete j;
   }
 }
-static bool triedLast = false;      // a choice made by hand goes before the disk of last time
-static uint32_t lastNext = 0; static int lastTries = 0;
+static bool triedLast[2] = {};      // a choice made by hand goes before the disk of last time
+static uint32_t lastNext = 0; static int lastTries[2] = {};
 static void loadsDone() {
+  if (claimAsked >= 0) { claimed = claim(claimAsked); claimAsked = -1; }
   Job *j = fetched;
   if (!j) return;
-  if (j->ok && (j->browser || !triedLast)) { const NasServer s = j->server(); insertFree(j->path.substring(j->path.lastIndexOf('/') + 1), j->path, &s, j->original, j->fromSave); }
+  if (j->ok && (j->browser || !triedLast[j->drive])) { const NasServer s = j->server(); insertDisk(j->drive, j->path.substring(j->path.lastIndexOf('/') + 1), j->path, &s, j->original, j->fromSave); }
   if (j->browser) {
     if (j->ok) { head(j->client, 200, "application/json"); sendAll(j->client, statusJson()); }
     else if (j->err == "wrong size") refuse(j->client, 400, "not an ADF of 880 KB", "not_adf");
     else refuse(j->client, 502, j->err.c_str(), "nas");
     j->client.stop();
-  } else if (j->ok || ++lastTries == 5) triedLast = true;
+  } else if (j->ok || ++lastTries[j->drive] == 5) triedLast[j->drive] = true;
   lastNext = millis() + 3000;
   delete j;
   loads--;
@@ -554,11 +627,11 @@ static void nasFile() {
   ask(Job::FILE, path);
 }
 static void nasLoad() {
-  String path;
-  if (!nasReady() || !nasPathOk(path)) return;
+  String path; int d;
+  if (!whichDrive(d) || !nasReady() || !nasPathOk(path)) return;
   if (panelHas) return refuse(409, "another disk is on its way", "busy");
-  triedLast = true;
-  ask(Job::LOAD, path, true, web.arg("original") == "1");
+  triedLast[d] = true;
+  ask(Job::LOAD, path, true, web.arg("original") == "1", d);
 }
 static void nasSettings() {
   json(String("{\"enabled\":") + yes(nasOn) + ",\"https\":" + yes(nasHttps) + ",\"host\":" + quoted(nasHost) + ",\"port\":" + nasPort +
@@ -659,17 +732,26 @@ static void otaPart() {
   else Update.abort();
 }
 static void restartSoon() { restartAt = millis() | 1; }     // netTask does it, after what is still to be saved
-static bool cannotSave() { return loaded && (!image[inDrive].path.length() || image[inDrive].original); }
-static void changeProtect(bool on) {
-  protect = on; prefs.putBool("wp", on);
-  if (loaded) { Locked l; drive.insert(disk[inDrive], canWrite(inDrive), image[inDrive].map); }   // the Amiga looks at the tab when a disk goes in
+static bool cannotSave(int d) { const Image &m = image[bufferOf(d)]; return slot[d].loaded && (!m.path.length() || m.original); }
+static void changeProtect(int d, bool on) {
+  const int k = bufferOf(d);
+  protect[d] = on; prefs.putBool(WP[d], on);
+  if (slot[d].loaded) { Locked l; drives[d]->insert(disk[k], canWrite(k), image[k].map); }   // the Amiga looks at the tab when a disk goes in
 }
 static void setProtect() {
   const bool on = web.arg("on") != "0";
-  if (!on && cannotSave())
-    return refuse(409, image[inDrive].original ? "this is the original: load your own version to go on with it" : "only a disk from the NAS can be saved", "cannot_save");
-  changeProtect(on);
+  int d;
+  if (!whichDrive(d)) return;
+  if (!on && cannotSave(d))
+    return refuse(409, image[bufferOf(d)].original ? "this is the original: load your own version to go on with it" : "only a disk from the NAS can be saved", "cannot_save");
+  changeProtect(d, on);
   json(statusJson());
+}
+static void setSecondDrive() {
+  const bool on = web.arg("on") == "1";
+  prefs.putBool("df1", on);
+  json(String("{\"ok\":true,\"on\":") + yes(on) + ",\"next\":" + quoted(on == two ? "" : dutch ? "OMEGA-Floppy herstart nu. Zet daarna TheA1200 uit en aan." : "OMEGA-Floppy restarts now. Then switch TheA1200 off and on.") + "}");
+  if (on != two) restartSoon();
 }
 
 static void routes() {
@@ -680,7 +762,7 @@ static void routes() {
   web.on("/fonts/inter-latin.woff2", HTTP_GET, [] { web.sendHeader("Cache-Control", "max-age=604800"); blob("font/woff2", font, fontEnd - font); });
   web.on("/api/system/info", HTTP_GET, infoJson);
   web.on("/api/drive", HTTP_GET, [] { json(String("{\"motor\":false,\"cylinder\":") + drive.cyl + ",\"head\":" + drive.head + "}"); });
-  web.on("/api/drive/source", HTTP_GET, [] { json("{\"df0\":{\"stick\":\"\",\"nas\":" + quoted(nasPath) + "},\"df1\":{\"stick\":\"\",\"nas\":\"\"}}"); });
+  web.on("/api/drive/source", HTTP_GET, [] { json("{\"df0\":{\"stick\":\"\",\"nas\":" + quoted(slot[0].nas) + "},\"df1\":{\"stick\":\"\",\"nas\":" + quoted(slot[1].nas) + "}}"); });
   web.on("/api/favs", HTTP_GET, favsJson);
   web.on("/api/favs", HTTP_POST, favSet);
   web.on("/api/skin", HTTP_GET, skinJson);
@@ -688,12 +770,15 @@ static void routes() {
   web.on("/api/lang", HTTP_POST, [] { dutch = web.arg("l") == "nl"; prefs.putBool("nl", dutch); json("{\"ok\":true}"); });
   web.on("/status", HTTP_GET, [] { json(statusJson()); });
   web.on("/upload", HTTP_POST, uploadDone, uploadPart);
-  web.on("/eject", HTTP_POST, [] { triedLast = true; ejectDisk(); json(statusJson()); });
+  web.on("/eject", HTTP_POST, [] { int d; if (!whichDrive(d)) return; triedLast[d] = true; ejectDisk(d); json(statusJson()); });
   web.on("/api/disk/wp", HTTP_POST, setProtect);
+  web.on("/api/df1", HTTP_POST, setSecondDrive);
   web.on("/api/testdisk", HTTP_POST, [] {
-    if (notSaved()) return;
+    int d;
+    if (!whichDrive(d)) return;
     if (loads || panelHas) return refuse(409, "another disk is on its way", "busy");
-    makeTestDisk(freeDisk(), bootBin, bootBinEnd - bootBin); insertFree("Test disk", ""); prefs.remove("last"); json(statusJson()); });
+    if (!claim(d)) { refuseUnsaved(); return; }
+    makeTestDisk(disk[spareFor(d)], bootBin, bootBinEnd - bootBin); insertDisk(d, "Test disk", ""); if (!d) prefs.remove("last"); json(statusJson()); });
   web.on("/api/dav/status", HTTP_GET, nasSettings);
   web.on("/api/dav/config", HTTP_POST, nasConfig);
   web.on("/api/dav/list", HTTP_GET, nasList);
@@ -808,14 +893,17 @@ static void wifiLoop() {
 }
 // After a restart: the disk of last time, from the NAS.
 static void lastDisk() {
-  if (triedLast || loads || panelHas || !joined() || (int32_t)(millis() - lastNext) < 0) return;
-  const String last = prefs.isKey("last") ? prefs.getString("last") : String();
-  if (!last.length() || !nasOn) triedLast = true; else ask(Job::LOAD, last, false);
+  if (loads || panelHas || !joined() || (int32_t)(millis() - lastNext) < 0) return;
+  for (int d = 0; d < 1 + two; d++) {
+    if (triedLast[d]) continue;
+    const String last = prefs.isKey(LAST[d]) ? prefs.getString(LAST[d]) : String();
+    if (!last.length() || !nasOn) triedLast[d] = true; else { ask(Job::LOAD, last, false, false, d); return; }
+  }
 }
-static void usbReport() {          // the port takes 64 bytes at a time
+static void usbReport(const Port &p) {     // the port takes 64 bytes at a time
   const String o = statusJson() + "\n";
   const uint32_t t = millis();
-  for (size_t i = 0; i < o.length() && millis() - t < 1000; delay(1)) { Locked l; i += tud_cdc_n_write(0, o.c_str() + i, o.length() - i); tud_cdc_n_write_flush(0); }
+  for (size_t i = 0; i < o.length() && millis() - t < 1000; delay(1)) { Locked l; const size_t n = min<size_t>(portRoom(p), o.length() - i); portWrite(p, (const uint8_t *)o.c_str() + i, n); i += n; portFlush(p); }
 }
 // The board is also a USB mouse, for a Bluetooth mouse or trackball.
 // Not the core's USBHID: that shares its endpoint numbers with the serial port (IN 3 next to OUT 3, OUT 4 next to
@@ -858,14 +946,14 @@ static void panelWork() {
   if (p == Panel::NONE) return;
   panelOk = true;
   switch (p) {
-    case Panel::STATE: panelState = {loaded, tud_mounted(), loaded && !canWrite(inDrive), loadId, diskName}; break;
-    case Panel::RESERVE: panelOk = !loads && !panelHas && !freeInUse(); if (panelOk) panelHas = triedLast = true; break;
-    case Panel::INSERT: panelHas = false; insertFree(panelName, ""); break;
+    case Panel::STATE: panelState = {slot[0].loaded, tud_mounted(), slot[0].loaded && !writable(0), slot[0].loadId, slot[0].name}; break;
+    case Panel::RESERVE: panelOk = !loads && !panelHas && claim(0); if (panelOk) panelHas = triedLast[0] = true; break;
+    case Panel::INSERT: panelHas = false; insertDisk(0, panelName, ""); break;
     case Panel::RELEASE: panelHas = false; break;
-    case Panel::EJECT: triedLast = true; ejectDisk(); break;
+    case Panel::EJECT: triedLast[0] = true; ejectDisk(0); break;
     case Panel::PROTECT: case Panel::WRITABLE:
-      panelOk = loaded && (p == Panel::PROTECT || !cannotSave());
-      if (panelOk) changeProtect(p == Panel::PROTECT);
+      panelOk = slot[0].loaded && (p == Panel::PROTECT || !cannotSave(0));
+      if (panelOk) changeProtect(0, p == Panel::PROTECT);
       break;
     default: break;
   }
@@ -875,7 +963,7 @@ static bool panelAsk(Panel p) { panelAsks = p; while (panelAsks != Panel::NONE) 
 static void startFleet() {
   Fleet::Drive d;
   d.state = [] { panelAsk(Panel::STATE); return panelState; };
-  d.reserve = []() -> uint8_t * { return panelAsk(Panel::RESERVE) ? freeDisk() : nullptr; };
+  d.reserve = []() -> uint8_t * { return panelAsk(Panel::RESERVE) ? disk[spareFor(0)] : nullptr; };
   d.insert = [](const String &name) { panelName = name; return panelAsk(Panel::INSERT); };
   d.release = [] { panelAsk(Panel::RELEASE); };
   d.eject = [] { panelAsk(Panel::EJECT); };
@@ -885,7 +973,7 @@ static void startFleet() {
 static void netTask(void *) {
   for (;;) {
     if (wantFlash) toBootloader();
-    if (wantReport) { wantReport = false; usbReport(); }
+    if (wantReport >= 0) { const int p = wantReport; wantReport = -1; usbReport(port[p]); }
     uint32_t t = millis();
     auto timed = [&](int i) { const uint32_t n = millis(); if (n - t > slowest[i]) slowest[i] = n - t; t = n; };
     wifiLoop(); timed(0);
@@ -902,15 +990,17 @@ void setup() {
   driveLock = xSemaphoreCreateMutex();
   { Preferences m; m.begin("mouse", true); mouseIn = m.getBool("on", false); }
   readSettings();
-  loadId = esp_random() >> 1;        // the touchscreen knows a disk by it, also after a restart of ours
+  lastId = esp_random() >> 1;        // the touchscreen knows a disk by it, also after a restart of ours
+  slot[0].loadId = slot[1].loadId = lastId;
   kept.begin();
   for (auto &d : disk) d = (uint8_t *)ps_malloc(GwDrive::ADF_SIZE);
   arena = (uint8_t *)ps_malloc(ARENA);
   const bool memory = disk[0] && disk[1] && arena;
+  if (two) drives[1] = new GwDrive;
   if (memory && !prefs.isKey("last")) {           // a new board, or the test disk was in; after an eject it stays empty
     makeTestDisk(disk[0], bootBin, bootBinEnd - bootBin);
     drive.insertAtBoot(disk[0]);
-    loaded = true; diskName = "Test disk";
+    slot[0].loaded = true; slot[0].name = "Test disk";
   }
   WiFi.persistent(false);
   WiFi.setSleep(mouseIn);            // Bluetooth next to Wi-Fi needs the radio to take turns
@@ -925,7 +1015,7 @@ void setup() {
     WiFi.mode(WIFI_STA);             // the web server below needs the network code running, or the board crashes
     joinNow = true;                  // wifiLoop looks around first: that takes 2 s
   } else startAp();
-  triedLast = !memory;
+  triedLast[0] = triedLast[1] = !memory;
   if (memory) routes();
   else { web.onNotFound([] { web.send(500, "text/plain", "no PSRAM on this board"); }); web.begin(); }
   jobs = xQueueCreate(24, sizeof(Job *));
@@ -940,6 +1030,7 @@ void setup() {
   while (millis() < 4000) delay(10);
   if (mouseIn) tinyusb_enable_interface(USB_INTERFACE_HID, TUD_HID_DESC_LEN, mouseDescriptor);
   tinyusb_enable_interface(USB_INTERFACE_CDC, TUD_CDC_DESC_LEN, cdcDescriptor);
+  if (two) startSecondPort();
   USB.VID(0x1209); USB.PID(0x4D69);
   USB.manufacturerName("OMEGA"); USB.productName("Greaseweazle"); USB.serialNumber("GWOMEGA1");
   USB.begin();
