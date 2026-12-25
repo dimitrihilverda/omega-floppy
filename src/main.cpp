@@ -34,7 +34,7 @@
 #include "ble_mouse.h"
 #include "fleet.h"
 
-#define FW_VERSION "0.22-disk4"
+#define FW_VERSION "0.22"
 static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
 
 #define FILE_IN_FLASH(sym, id) \

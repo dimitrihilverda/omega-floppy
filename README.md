@@ -7,7 +7,9 @@ DD drive, so the emulator treats it as a real drive on DF0. You choose the disk 
 - From a WebDAV server (most NAS brands have one) over HTTP or HTTPS, or uploaded from your phone or computer
 - Read-only until you say otherwise. **Saving is a test function**: see [Saving](#saving-test-function)
 - Shows up in the Fleet of a Gotek touchscreen, which can put disks in it
-- One drive, DF0
+- **Your NAS as a disk:** all your games in the carousel and in Workbench, see [The NAS as a disk](#the-nas-as-a-disk)
+- Also a receiver for a Bluetooth mouse or trackball
+- One drive, DF0. A second one, DF1, is a test function
 
 [Install from your browser](https://retroshop.hilverda.eu/tools/omega-flasher) ·
 [Downloads](https://github.com/dimitrihilverda/omega-floppy/releases) · [RetroShop](https://retroshop.hilverda.eu/projecten)
@@ -94,7 +96,7 @@ gives you the untouched disk.
 - Keep the power on until the page says that your changes are on the NAS.
 - Uploaded disks cannot be saved to.
 
-## The NAS as a disk (test function)
+## The NAS as a disk
 
 TheA1200 can also see a folder of your NAS as a second USB stick, with all games in it. It then shows up in the carousel under
 **USB Media Access**, without the web page. Tried on a real TheA1200 with 1009 game folders.
@@ -126,6 +128,11 @@ collection. It only adds files:
 python tools/make_playlists.py N:\Games            shows what it would do
 python tools/make_playlists.py N:\Games --write    does it
 ```
+
+## A second drive, DF1 (test function)
+
+Switch on **DF1** on the web page and the board shows up as two drives, each with its own disk. It has only been tested on the bench, with a PC, not on a real
+TheA1200, and the menu items in the stick files use DF0 only. It is off by default and does not go together with the NAS as a disk.
 
 ## With a Gotek touchscreen
 
