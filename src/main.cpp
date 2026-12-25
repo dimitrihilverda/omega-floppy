@@ -34,7 +34,7 @@
 #include "ble_mouse.h"
 #include "fleet.h"
 
-#define FW_VERSION "0.22-disk2"
+#define FW_VERSION "0.22-disk3"
 static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
 
 #define FILE_IN_FLASH(sym, id) \
@@ -615,7 +615,7 @@ static String diskJson() {
   const FatView &v = NetDisk::view;
   return String("{\"on\":") + yes(diskOn) + ",\"state\":\"" + names[(int)diskIs] + "\",\"path\":" + quoted(diskDir) + ",\"files\":" + (diskIs == DiskIs::BUSY ? diskSeen : v.top.n ? v.top.n - 1 : 0) +
     ",\"mb\":" + v.top.used / 32 + ",\"full\":" + yes(diskFull) + ",\"in\":" + yes(NetDisk::present) + ",\"commands\":" + NetDisk::commands + ",\"blocks\":" + NetDisk::blocks +
-    ",\"failed\":" + NetDisk::failures + ",\"usb\":[" + NetDisk::life + "," + NetDisk::waitNas + "," + NetDisk::waitHost + "," + NetDisk::refused + "],\"error\":" + quoted(diskError) + "}";
+    ",\"failed\":" + NetDisk::failures + ",\"usb\":[" + NetDisk::life + "," + NetDisk::waitNas + "," + NetDisk::waitHost + "," + NetDisk::refused + "," + NetDisk::again + "],\"error\":" + quoted(diskError) + "}";
 }
 static void answer(Job *j) {
   if (j->client.connected()) {      // a browser that has moved on needs no answer
@@ -880,6 +880,9 @@ static void routes() {
   web.on("/api/disk/wp", HTTP_POST, setProtect);
   web.on("/api/df1", HTTP_POST, setSecondDrive);
   web.on("/api/netdisk", HTTP_POST, setDisk);
+#ifdef NETDISK_TEST
+  web.on("/api/netdisk/lose", HTTP_POST, [] { NetDisk::heal = web.arg("heal") == "1"; NetDisk::lose = true; json("{}"); });
+#endif
   web.on("/api/testdisk", HTTP_POST, [] {
     int d;
     if (!whichDrive(d)) return;

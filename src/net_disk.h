@@ -163,16 +163,40 @@ static uint16_t descriptor(uint8_t *dst, uint8_t *itf) {
   memcpy(dst, d, sizeof d);
   return sizeof d;
 }
+static volatile uint32_t again = 0;                  // transfers that had to be started a second time
+#ifdef NETDISK_TEST
+static volatile bool lose = false, heal = true;      // forget one transfer; start it again when that happens
+#endif
+static void submit(Transfer &t) {
+  usbd_defer_func([](void *a) {
+    const Transfer &t = *(Transfer *)a;
+#ifdef NETDISK_TEST
+    if (lose && t.ep == IN && t.n >= 512) { lose = false; return; }
+#endif
+    if (up && t.life == life && !usbd_edpt_xfer(0, t.ep, t.p, t.n)) refused = refused + 1;
+  }, &t, false);
+}
 static void start(uint8_t ep, uint8_t *p, uint16_t n) {
   Transfer &t = todo[ep == IN];
   xSemaphoreTake(ep == IN ? inDone : outDone, 0);
   t = {ep, p, n, life};
-  usbd_defer_func([](void *a) { const Transfer &t = *(Transfer *)a; if (up && t.life == life && !usbd_edpt_xfer(0, t.ep, t.p, t.n)) refused = refused + 1; }, &t, false);
+  submit(t);
 }
 static bool finished(uint8_t ep) {                   // false: the bus has started anew
-  const Transfer &t = todo[ep == IN];
+  Transfer &t = todo[ep == IN];
+  const SemaphoreHandle_t ready = ep == IN ? inDone : outDone;
   const uint32_t from = millis();
-  while (!xSemaphoreTake(ep == IN ? inDone : outDone, pdMS_TO_TICKS(50))) if (t.life != life) { if (ep == IN) longest(waitHost, from); return false; }
+  uint32_t tried = from;
+  while (!xSemaphoreTake(ready, pdMS_TO_TICKS(50))) {
+    if (t.life != life) { if (ep == IN) longest(waitHost, from); return false; }
+    // USB never got it: without this the host waits, and then resets the drive's port as well
+    if (millis() - tried < 1000 || usbd_edpt_busy(0, ep)) continue;
+#ifdef NETDISK_TEST
+    if (!heal) continue;
+#endif
+    if (xSemaphoreTake(ready, pdMS_TO_TICKS(50))) break;       // it was done just now
+    if (t.life == life) { again = again + 1; tried = millis(); submit(t); }
+  }
   if (ep == IN) longest(waitHost, from);
   return t.life == life;
 }

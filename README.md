@@ -153,7 +153,6 @@ Logitech MX Ergo. Wi-Fi and Bluetooth share one antenna, so the web page can be 
 
 - **A slow or half-empty web page.** Plugged straight into TheA1200, the small antenna sometimes loses a lot of
   its signal. Reload the page, and try a USB extension cable that keeps the board away from the console, TV and HDMI cable.
-- **NAS as a disk:** once, on a PC, reading a floppy was cut off while Windows was listing the folders. The cause is not known yet.
 - **On a Windows PC** the drive sometimes stops responding about three seconds after a restart. Plug it in again.
 - Programs that look for a Greaseweazle on a PC, such as DiskFlashback, may claim the drive.
 
