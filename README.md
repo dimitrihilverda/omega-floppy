@@ -94,6 +94,37 @@ gives you the untouched disk.
 - Keep the power on until the page says that your changes are on the NAS.
 - Uploaded disks cannot be saved to.
 
+## The NAS as a disk (test function)
+
+TheA1200 can also see a folder of your NAS as a second USB stick, with all games in it. It then shows up in the carousel under
+**USB Media Access**, without the web page. Tried on a real TheA1200 with 1009 game folders.
+
+1. Fill in your NAS under **More > WebDAV**.
+2. Install Retro Games' [WHDLoad Package](https://retrogames.biz/links/thea1200/whdload) **on the NAS**, in the folder you share: the carousel wants
+   it on every disk, for `.adf` games too. The folder `THEA1200` itself has to be there, next to your games, with `Kickstarts`, `whdboot` and `version.txt` in it.
+   Copy the empty folders in `whdboot/save-data` as well (`Autoboots`, `Debugs`, `Savegames`), or make them by hand.
+3. Switch on **More > NAS as a disk**. The drive reads all folders first; about a thousand games take a minute and a half.
+4. Switch TheA1200 off and on.
+
+New files on the NAS show up after **Refresh** and switching TheA1200 off and on.
+
+- **Read only.** Games cannot save on it.
+- **Not fast:** 75 to 170 KB/s on the bench, so 5 to 12 seconds for a whole disk.
+- Room for some 9000 files. Works next to DF0, not together with DF1.
+- TheA1200 numbers its sticks in the order in which it finds them. If your own items on the real stick no longer start, switch the NAS disk off and tell us.
+
+### Games of more than one disk
+
+In the file browser, press **A** on disk 1 and **R** on disks 2 and 3, then **Home** to start. When the game asks for the next disk, hold **Home** and press **R**.
+
+An `.m3u` playlist does it in one press, and TheA1200 needs one for games of more than three disks. [tools/make_playlists.py](tools/make_playlists.py) makes them for a whole
+collection. It only adds files:
+
+```
+python tools/make_playlists.py N:\Games            shows what it would do
+python tools/make_playlists.py N:\Games --write    does it
+```
+
 ## With a Gotek touchscreen
 
 Do you have the [Gotek Touchscreen interface](https://github.com/mesarim/Gotek-Touchscreen-interface)? On the same network OMEGA-Floppy appears
@@ -122,6 +153,7 @@ Logitech MX Ergo. Wi-Fi and Bluetooth share one antenna, so the web page can be 
 
 - **A slow or half-empty web page.** Plugged straight into TheA1200, the small antenna sometimes loses a lot of
   its signal. Reload the page, and try a USB extension cable that keeps the board away from the console, TV and HDMI cable.
+- **NAS as a disk:** once, on a PC, reading a floppy was cut off while Windows was listing the folders. The cause is not known yet.
 - **On a Windows PC** the drive sometimes stops responding about three seconds after a restart. Plug it in again.
 - Programs that look for a Greaseweazle on a PC, such as DiskFlashback, may claim the drive.
 
