@@ -117,6 +117,16 @@ New files on the NAS show up after **Refresh** and switching TheA1200 off and on
 - Room for some 9000 files. Works next to DF0, not together with DF1.
 - TheA1200 numbers its sticks in the order in which it finds them. If your own items on the real stick no longer start, switch the NAS disk off and tell us.
 
+### In Workbench
+
+Add this line to the `.cfg` of your Workbench menu item, and the NAS is a drive on the desktop. `usb1` is the second stick that TheA1200 found:
+
+```
+filesystem2=ro,NAS:NAS:/tmp/mnt/usb1,-128
+```
+
+The folders have no icons, so choose **Show All Files** in the Window menu of Workbench.
+
 ### Games of more than one disk
 
 In the file browser, press **A** on disk 1 and **R** on disks 2 and 3, then **Home** to start. When the game asks for the next disk, hold **Home** and press **R**.
