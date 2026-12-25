@@ -108,6 +108,8 @@ TheA1200 can also see a folder of your NAS as a second USB stick, with all games
 
 New files on the NAS show up after **Refresh** and switching TheA1200 off and on.
 
+- **More than 150 game folders?** Then the drive puts them in folders `A` to `Z`, because the file browser of TheA1200 stops somewhere after 180.
+  That is only on the disk: nothing changes on your NAS.
 - **Read only.** Games cannot save on it.
 - **Not fast:** 75 to 170 KB/s on the bench, so 5 to 12 seconds for a whole disk.
 - Room for some 9000 files. Works next to DF0, not together with DF1.

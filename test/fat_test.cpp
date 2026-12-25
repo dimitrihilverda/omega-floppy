@@ -17,6 +17,7 @@ int main(int c, char **v) {
     const std::string p = l.path(i);
     l.begin(i);
     for (auto &e : fs::directory_iterator(dir + p)) l.add(e.path().filename().string(), e.is_directory() ? 0 : e.file_size(), e.is_directory());
+    l.drawers();
   }
   const size_t len = l.finish();
   std::vector<uint8_t> list(mem.begin(), mem.begin() + len);     // exactly as long: reading past it shows

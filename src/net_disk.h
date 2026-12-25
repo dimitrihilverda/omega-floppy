@@ -13,7 +13,7 @@
 // The list of files is in flash, at the end of the half for the firmware that is not running: an update does not get
 // that far. So the disk is there at once when TheA1200 starts, before the Wi-Fi is.
 class DiskList {
-  static constexpr uint32_t MAGIC = 0x3153494C, PAGE = 4096;
+  static constexpr uint32_t MAGIC = 0x3253494C, PAGE = 4096;      // another number when the list has to be made anew after an update
   struct Head { uint32_t magic, seq, server, len, crc; };
   uint32_t seq = 0; Head now{};
   static bool good(const Head &h) { return h.magic == MAGIC && h.len <= ROOM; }

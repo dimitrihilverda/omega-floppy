@@ -34,7 +34,7 @@
 #include "ble_mouse.h"
 #include "fleet.h"
 
-#define FW_VERSION "0.22-disk3"
+#define FW_VERSION "0.22-disk4"
 static const char *NAME = "OMEGA-Floppy", *HOST = "omega-floppy", *AP_PASS = "gotek1234";
 
 #define FILE_IN_FLASH(sym, id) \
@@ -645,6 +645,7 @@ static void doDisk(Job &j) {
       strlcpy(diskError, nas.error.c_str(), sizeof diskError); diskIs = DiskIs::FAILED;
       return;
     }
+    l.drawers();
     // what cannot wait for minutes: the disk itself, saving, the pages of the browser. No LOAD comes while listHas is set.
     if (NetDisk::on) NetDisk::serve(diskPart);
     saveDue();

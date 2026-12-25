@@ -7,15 +7,16 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
+#include <algorithm>
 #include <string>
 
 struct FatView {
   static constexpr uint32_t SECTOR = 512, PER = 64, CLUSTER = SECTOR * PER;      // 32 KB
   static constexpr uint32_t START = 2048, RESERVED = 32, FATS = 2;
   static constexpr uint32_t LEAST = 70000, MOST = 1000000;      // clusters: FAT32 starts at 65525; TheA1200 takes up to 32 GB
-  static constexpr uint32_t DIR = 0x80000000;
+  static constexpr uint32_t DIR = 0x80000000, DRAWER = 0x40000000;               // a drawer is a folder A to Z that the NAS does not have
   struct Top { uint32_t n, used, names; };                       // entries, clusters in use, bytes of names
-  struct Entry { uint32_t name, size, first, child, count, parent; };     // parent | DIR; size of a folder: of its listing
+  struct Entry { uint32_t name, size, first, child, count, parent; };     // parent | DIR | DRAWER; size of a folder: of its listing
 
   const uint8_t *data = nullptr;
   Top top{};
@@ -29,8 +30,9 @@ struct FatView {
   const Entry &at(uint32_t i) const { return ((const Entry *)(data + sizeof(Top)))[i]; }
   const char *name(uint32_t i) const { return (const char *)(data + sizeof(Top) + top.n * sizeof(Entry) + at(i).name); }
   bool isDir(uint32_t i) const { return at(i).parent & DIR; }
-  uint32_t parentOf(uint32_t i) const { return at(i).parent & ~DIR; }
-  std::string path(uint32_t i) const { std::string p; for (; i; i = parentOf(i)) p = "/" + std::string(name(i)) + p; return p; }
+  uint32_t parentOf(uint32_t i) const { return at(i).parent & ~(DIR | DRAWER); }
+  // on the NAS: without the drawers
+  std::string path(uint32_t i) const { std::string p; for (; i; i = parentOf(i)) if (!(at(i).parent & DRAWER)) p = "/" + std::string(name(i)) + p; return p; }
   uint32_t dataStart() const { return START + RESERVED + FATS * fat; }
   uint32_t sectors() const { return dataStart() + clusters * PER; }
   static uint32_t run(uint32_t size) { return size / CLUSTER + (size % CLUSTER != 0); }
@@ -164,7 +166,7 @@ private:
   }
 };
 
-// Makes the list: for (i = 0; i < n(); i++) if (isDir(i)) { begin(i); add() what is in it; }  then finish().
+// Makes the list: for (i = 0; i < n(); i++) if (isDir(i)) { begin(i); add() what is in it; drawers(); }  then finish().
 class FatList {
   using Entry = FatView::Entry;
   uint8_t *mem; size_t room, names = 0; uint32_t count = 0, folder = 0;       // the names wait at the end of the memory
@@ -182,8 +184,8 @@ public:
   bool full = false;                // not everything fits
   FatList(uint8_t *memory, size_t bytes) : mem(memory), room(bytes & ~(size_t)3) { put("", 0, FatView::DIR); }
   uint32_t n() const { return count; }
-  bool isDir(uint32_t i) const { return entry(i)->parent & FatView::DIR; }
-  std::string path(uint32_t i) const { std::string p; for (; i; i = entry(i)->parent & ~FatView::DIR) p = "/" + std::string((char *)mem + room - entry(i)->name) + p; return p.empty() ? "/" : p; }
+  bool isDir(uint32_t i) const { return (entry(i)->parent & (FatView::DIR | FatView::DRAWER)) == FatView::DIR; }      // one to look in, on the NAS
+  std::string path(uint32_t i) const { std::string p; for (; i; i = entry(i)->parent & ~(FatView::DIR | FatView::DRAWER)) if (!(entry(i)->parent & FatView::DRAWER)) p = "/" + std::string((char *)mem + room - entry(i)->name) + p; return p.empty() ? "/" : p; }
   void begin(uint32_t i) { folder = i; slots = i ? 2 : 1; entry(i)->child = count; entry(i)->count = 0; entry(i)->size = slots * 32; }
   void add(const std::string &name, uint32_t size, bool dir) {
     uint16_t w[255];
@@ -191,6 +193,44 @@ public:
     slots += FatView::slotsOf(name.c_str());
     if (slots > 65536 || !put(name.c_str(), dir ? 0 : size, folder | (dir ? FatView::DIR : 0))) { full = true; return; }
     entry(folder)->count++; entry(folder)->size = slots * 32;
+  }
+  // The file browser of TheA1200 stops somewhere after 180 folders. So the folders of a full one go into drawers, A to Z.
+  // THEA1200 stays where it is: the carousel looks for it there.
+  static constexpr uint32_t MANY = 150;
+  void drawers() {
+    const uint32_t from = entry(folder)->child, all = entry(folder)->count;
+    auto nameOf = [this](const Entry &e) { return (const char *)mem + room - e.name; };
+    auto drawer = [&](const Entry &e) -> int {                  // 0: stays, 1: no letter, 2 to 27: A to Z
+      const char *s = nameOf(e);
+      if (!(e.parent & FatView::DIR) || !strcasecmp(s, "THEA1200")) return 0;
+      const char c = *s | 0x20;
+      return c >= 'a' && c <= 'z' ? c - 'a' + 2 : 1;
+    };
+    uint32_t in[28] = {}, extra = 0;
+    for (uint32_t i = from; i < from + all; i++) in[drawer(*entry(i))]++;
+    if (all - in[0] <= MANY) return;
+    for (int k = 1; k < 28; k++) extra += in[k] > 0;
+    if (sizeof(FatView::Top) + (count + extra) * sizeof(Entry) + names + extra * 4 > room) { full = true; return; }
+    std::sort(entry(from), entry(from + all), [&](const Entry &a, const Entry &b) {      // in a drawer: the order of the NAS
+      const int x = drawer(a), y = drawer(b);
+      return x != y ? x < y : a.name < b.name;
+    });
+    memmove(entry(from + in[0] + extra), entry(from + in[0]), (all - in[0]) * sizeof(Entry));
+    count += extra;
+    uint32_t d = from + in[0], child = d + extra;
+    slots = folder ? 2 : 1;
+    for (uint32_t i = from; i < d; i++) slots += FatView::slotsOf(nameOf(*entry(i)));
+    for (int k = 1; k < 28; k++) if (in[k]) {
+      char name[4] = "0-9";
+      if (k > 1) { name[0] = 'A' + k - 2; name[1] = 0; }
+      const size_t len = strlen(name) + 1;
+      names += len; memcpy(mem + room - names, name, len);
+      uint32_t inside = 2;
+      for (uint32_t i = child; i < child + in[k]; i++) { inside += FatView::slotsOf(nameOf(*entry(i))); entry(i)->parent = d | FatView::DIR; }
+      *entry(d++) = {(uint32_t)names, inside * 32, 0, child, in[k], folder | FatView::DIR | FatView::DRAWER};
+      child += in[k]; slots += FatView::slotsOf(name);
+    }
+    entry(folder)->count = in[0] + extra; entry(folder)->size = slots * 32;
   }
   size_t finish() {                 // the length of the list, which now starts at the start of the memory
     uint32_t next = 2;
