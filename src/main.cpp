@@ -266,7 +266,10 @@ static void readSettings() {
   ssid = s("ssid"); wifiPass = s("wpass");
   nasHost = s("dhost"); nasUser = s("duser"); nasPass = s("dpass"); nasDir = s("dpath", "/");
   nasOn = prefs.getBool("don", false); nasHttps = prefs.getBool("dhttps", false); nasPort = prefs.getUShort("dport", 80);
-  pace = prefs.getUShort("pace", 260); txPower = prefs.getChar("txp", 78);
+  pace = prefs.getUShort("pace", 260);
+  // Some boards (ESP32-S3-Zero and its copies) can be seen but not joined at full power. So a new board starts with
+  // 8.5 dBm and keeps it; one that already has a home network stays as it was.
+  txPower = prefs.getChar("txp", ssid.length() ? 78 : 34);
   for (int d : {0, 1}) protect[d] = prefs.getBool(WP[d], true);
   two = prefs.getBool("df1", false);
   diskOn = !two && prefs.getBool("ndisk", false); diskDir = s("ndpath", "/");
@@ -804,6 +807,7 @@ static void saveWifi() {
   if (!s.length() || s.length() > 32 || p.length() > 63) return json("{\"ok\":false,\"error\":\"no network chosen\"}", 400);
   ssid = s; wifiPass = p;
   prefs.putString("ssid", ssid); prefs.putString("wpass", wifiPass);
+  if (!prefs.isKey("txp")) prefs.putChar("txp", txPower);          // the power that this phone could join with
   prefs.remove("gw");
   json("{\"ok\":true}");
   joinNow = true;
@@ -927,6 +931,7 @@ static void startAp() {
   apOn = true; apSince = millis();
   WiFi.mode(ssid.length() ? WIFI_AP_STA : WIFI_AP);
   WiFi.softAP(NAME, AP_PASS);
+  esp_wifi_set_max_tx_power(txPower);   // wifiLoop only looks after it once there is a home network
   WiFi.setSleep(mouseIn);
   dns.start(53, "*", WiFi.softAPIP());
 }
@@ -956,6 +961,7 @@ static void join() {
   WiFi.mode(apOn ? WIFI_AP_STA : WIFI_STA);
   WiFi.setHostname(HOST);
   WiFi.setSleep(mouseIn);            // awake, so the page answers at once; with Bluetooth they take turns
+  esp_wifi_set_max_tx_power(txPower);
   if (!joinStrongest()) WiFi.begin(ssid.c_str(), wifiPass.c_str());
   lostSince = millis();
 }

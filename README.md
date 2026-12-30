@@ -186,6 +186,7 @@ Logitech MX Ergo. Wi-Fi and Bluetooth share one antenna, so the web page can be 
 | The page says that the Wi-Fi password is wrong | Type it again under More > Home Wi-Fi, or at http://192.168.4.1/wifi on the `OMEGA-Floppy` network |
 | The drive is gone from its address now and then | You may have two routers with the same Wi-Fi name. The drive stays on the network it joined first; save the Wi-Fi again under More > Home Wi-Fi to let it choose anew. Better: give the two networks different names |
 | The Bluetooth mouse does not come back | Move it: a sleeping mouse says nothing. Check that it is on the channel you paired; paired to something else in the meantime, pair it again |
+| Weak Wi-Fi far from the router | A new board starts with low power, because some cannot be joined at full power. Raise it: `curl -d q=60 http://omega-floppy.local/api/txpower` (34 is 8.5 dBm, 78 is full power) |
 | Forgot which network it is on | If it cannot find your Wi-Fi, the `OMEGA-Floppy` network comes back |
 
 ## Security
